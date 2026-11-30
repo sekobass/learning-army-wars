@@ -238,8 +238,18 @@ function history() {
   panel('学習記録',overview,table,records,actions(button('CSV出力',exportHistory),button('学習記録を消去',resetHistory),closeButton()));
 }
 
+const signedEffect=(value,unit='％')=>{
+  const amount=Math.abs(value).toFixed(1);
+  return (amount==='0.0'?'':value<0?'−':'＋')+amount+unit;
+};
+let renderedQuestion;
 function renderLesson() {
   const event=state.event, question=event.question, result=event.answer;
+  const sameQuestion=lesson.open && renderedQuestion===question;
+  const readingTop=sameQuestion ? lesson.querySelector('.lesson-reading').scrollTop : 0;
+  const optionsTop=sameQuestion ? lesson.querySelector('.options').scrollTop : 0;
+  const pageTop=sameQuestion ? lesson.scrollTop : 0;
+  renderedQuestion=question;
   const label=create('h2',facilities[event.site.type].name);
   label.id='lesson-title';
   const heading=create('div','','lesson-heading');
@@ -261,14 +271,17 @@ function renderLesson() {
   });
   const reading=create('div','','lesson-reading');
   reading.append(create('p',question.passage,'passage'),create('p',question.prompt,'prompt'));
-  $('lesson-content').replaceChildren(heading,reading,options);
+  const body=create('div','','lesson-body');
+  body.append(reading,options);
+  const content=$('lesson-content');
+  content.replaceChildren(heading,body);
   if (result) {
     const feedback=create('div','','feedback');
     feedback.setAttribute('role','status');
     const battle=result.battle;
     const fighting=battle && battle.phase!=='done';
     const status=fighting ? '関所で交戦中' : battle ? (result.correct?'勝利！':'敗北') : (result.correct?'正解！':'不正解');
-    feedback.append(create('div',status,'duel'));
+    feedback.append(create('div',status,`duel ${fighting?'':result.correct?'positive':'negative'}`));
     if (battle) {
       const canvas=create('canvas','','checkpoint-battle');
       canvas.id='checkpoint-battle';
@@ -277,27 +290,41 @@ function renderLesson() {
       feedback.append(canvas);
       drawCheckpoint(canvas,state,battle);
     }
-    if (!fighting) feedback.append(create('p',result.change));
+    if (!fighting) {
+      feedback.append(create('p',result.change));
+      const effect=result.effect;
+      if (effect?.label) {
+        const values=create('div','','lesson-effects');
+        values.append(create('p',`今回の効果：${signedEffect(effect.relativeChange)}`,
+          effect.relativeChange>0?'positive':effect.relativeChange<0?'negative':''),
+          create('p',`現在の${effect.label}：${effect.current.toFixed(1)}％`));
+        feedback.append(values);
+      } else if (effect) {
+        feedback.append(create('p',`部隊全体のHP変化：${signedEffect(effect.hp,' HP')}`,
+          effect.hp>0?'positive':effect.hp<0?'negative':''));
+      }
+    }
     if (!result.correct) feedback.append(create('p',`正解：${question.correct}`),create('p',question.explanation));
+    const footer=create('div','','lesson-footer');
+    footer.append(feedback);
     if (!fighting) {
       const next=button(event.index===2?'進軍をつづける':'次の問題',()=>{
         advance(state,Date.now());persist();
         if (state.event) renderLesson();
         else lesson.close();
       },'gold');
-      $('lesson-content').append(feedback,actions(next));
-    } else {
-      $('lesson-content').append(feedback);
+      footer.append(actions(next));
     }
+    content.append(footer);
   }
-  lesson.scrollTop=0;
   if (!lesson.open) lesson.showModal();
-  if (result?.battle?.phase==='done') {
-    lesson.querySelector('.actions button').focus();
+  reading.scrollTop=readingTop;
+  options.scrollTop=optionsTop;
+  lesson.scrollTop=pageTop;
+  if (result && (mobile || result.battle?.phase==='done')) {
+    lesson.querySelector('.actions button')?.focus({preventScroll:true});
   } else if (result?.battle) {
     $('checkpoint-battle').scrollIntoView({block:'nearest'});
-  } else if (mobile && result) {
-    lesson.querySelector('.actions button').focus();
   }
 }
 lesson.addEventListener('cancel',e=>e.preventDefault());
@@ -442,7 +469,7 @@ function frame(time) {
       }
       if (!recovered && state.roadGate.recovered) {
         persist();
-        notify('部隊のHPが回復した！');
+        notify(`部隊のHPが回復した！ 合計 ${state.roadGate.restoredHp.toFixed(1)} HP`);
       }
       if(state.event){
         stopInput();persist();renderLesson();

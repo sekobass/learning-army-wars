@@ -290,6 +290,16 @@ function recruit(state,unit) {
 
 const guardedKingHit=(attacker,defender)=>attacker.side==='red' && defender.king && defender.side==='blue';
 
+function changeArmyHp(state, amount, minimum=0) {
+  let total=0;
+  for (const unit of [state.units[0],...army(state,'blue')]) {
+    const before=unit.hp;
+    unit.hp=clamp(before+amount(unit),minimum,unit.maxHp);
+    total+=unit.hp-before;
+  }
+  return total;
+}
+
 function updateRoadGate(map,state,king) {
   const gate=state.roadGate;
   if (!gate.open && !state.units.some(u=>u.side==='red' && alive(u) && gate.guards.includes(u.id))) {
@@ -299,9 +309,7 @@ function updateRoadGate(map,state,king) {
     : state.completed.includes(map.roadGate.id);
   if (gate.open && !gate.recovered && king.x>=map.roadGate.x && lessonDone) {
     gate.recovered=true;
-    for(const unit of [king,...army(state,'blue')]){
-      unit.hp=Math.min(unit.maxHp,unit.hp+unit.maxHp*rules.roadGateHeal);
-    }
+    gate.restoredHp=changeArmyHp(state,unit=>unit.maxHp*rules.roadGateHeal);
   }
 }
 
@@ -371,13 +379,15 @@ export function answer(state,option,now) {
   state.stats.answered++;
   state.stats.correct+=Number(correct);
   let change='';
-  let battle=null;
+  let battle=null, effect=null;
   const adjust=(key,label)=>{
     const rate=correct ? rules.correctBoost : -rules.wrongPenalty;
     const before=state[key] ?? 1;
     state[key]=clamp(before*(1+rate),rules.minimumMultiplier,rules.maximumMultiplier);
-    const after=Math.round((state[key]-1)*1000)/10;
-    return `味方の${label} ${state[key]===before?'（上限・下限に到達）':'が'+(correct?'上昇':'低下')} ／ 基準比 ${after>=0?'+':''}${after}%`;
+    const after=state[key];
+    effect={label,relativeChange:(after/before-1)*100,current:after*100};
+    if (after===before) return `味方の${label}は${correct?'上限':'下限'}に達しています。`;
+    return `味方の${label}が${after>before?'上昇':'低下'}しました。`;
   };
   switch(event.site.type) {
     case 'village':
@@ -385,10 +395,10 @@ export function answer(state,option,now) {
       break;
     case 'spring': {
       const rate=correct ? rules.springHeal : -rules.springHurt;
-      for (const u of [state.units[0], ...army(state,'blue')]) {
-        u.hp=clamp(u.hp+Math.round(u.maxHp*rate),1,u.maxHp);
-      }
-      change=correct ? '味方全体のHPが回復' : '味方全体のHPが減少';
+      const hp=changeArmyHp(state,unit=>Math.round(unit.maxHp*rate),1);
+      effect={hp};
+      change=hp===0 ? '味方全体のHPに変化はありません。'
+        : correct ? '味方全体のHPが回復しました。' : '味方全体のHPが減少しました。';
       break;
     }
     case 'training':
@@ -410,7 +420,7 @@ export function answer(state,option,now) {
     }
   }
   if (!correct) queueReview(state.questionHistory ??= newQuestionHistory(),q);
-  event.answer={option,correct,change,battle};
+  event.answer={option,correct,change,battle,effect};
   return {date:new Date(now).toISOString(),level:q.level,questionId:q.id ?? null,passage:q.passage,prompt:q.prompt,
     selection:option,correctAnswer:q.correct,correct,elapsed:Math.max(0,now-event.started),kind:q.kind};
 }
