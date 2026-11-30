@@ -6,6 +6,7 @@ import { generateQuestion, newQuestionHistory, queueReview } from './questions.j
 export const width = 112;
 export const height = 22;
 const center = 11;
+const standaloneGate={x:90,y:center};
 const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
 const distance = (a,b) => Math.hypot(a.x-b.x,a.y-b.y);
 const facilityRows = [
@@ -20,20 +21,22 @@ export function makeMap(stage) {
   const sites = facilityRows[stage-1].map((type,id) => ({
     id, type, x:25+id*27, y: id === 1 ? center : center + ((stage+id/2)%2 ? 3 : -3)
   }));
+  const roadGate=sites.find(site=>site.type==='checkpoint') ?? standaloneGate;
+  const passages=roadGate===standaloneGate ? [...sites,roadGate] : sites;
   const terrain = Array.from({length:height}, (_, y) => Array.from({length:width}, (_, x) => {
     if (x === 0 || x === width-1 || y === 0 || y === height-1) return 'forest';
-    const site = sites.find(site => site.x === x);
+    const site = passages.find(site => site.x === x);
     if (site) return y === site.y ? 'road' : 'rock';
     if (Math.abs(y-center) <= 4) return 'road';
     const noise = ((x*199+y*71+stage*57) ^ (x*y*43)) % 100;
     return noise < 17 ? 'forest' : noise < 23 ? 'rock' : 'grass';
   }));
-  const spawns=enemySpawns(terrain,sites,stage);
-  connectSpawnRoutes(terrain,sites,spawns);
-  return {sites,terrain,castle:{x:105,y:center},spawns};
+  const spawns=enemySpawns(terrain,sites,roadGate,stage);
+  connectSpawnRoutes(terrain,passages,spawns);
+  return {sites,roadGate,passages,terrain,castle:{x:105,y:center},spawns};
 }
 
-function enemySpawns(terrain,sites,stage) {
+function enemySpawns(terrain,sites,roadGate,stage) {
   const enemies=Math.min(rules.limits.red,rules.enemyInitial+(stage-1)*rules.enemyGrowth);
   const zones=[[],[],[],[]];
   for (let x=13;x<=104;x++) for (let y=2;y<height-2;y++) {
@@ -46,11 +49,16 @@ function enemySpawns(terrain,sites,stage) {
     const order=({x,y})=>((x*73856093)^(y*19349663)^(stage*83492791))>>>0;
     cells.sort((a,b)=>order(a)-order(b));
   }
-  return Array.from({length:enemies},(_,i)=>{
+  const spawns=Array.from({length:enemies},(_,i)=>{
     const zone=i%4, slot=Math.floor(i/4);
     const cells=zones[zone];
     return cells[Math.floor(slot*cells.length/Math.ceil(enemies/4))];
   });
+  // Reposition existing infantry on both sides of the learning gates.
+  for(const [i,x] of [16,33,60,98].entries()) spawns[i]={x,y:center};
+  const count=stage<5 ? 2 : 3;
+  for(let i=0;i<count;i++) spawns[4+i]={x:roadGate.x-2-i,y:roadGate.y+(i===2?1:0),guard:true};
+  return spawns;
 }
 
 function connectSpawnRoutes(terrain,sites,spawns) {
@@ -107,8 +115,8 @@ export function makeUnit(id, side, x, y, rank=0, king=false, stage=1) {
   const wins=king ? 0 : rules.ranks[rank].wins;
   const factor=growthFor(wins);
   const enemy=side==='red', bonus=king && enemy ? stage : 0;
-  const baseMaxHp=king ? (enemy ? rules.enemyKingHealth[stage-1] : 215) : enemy ? rules.enemyHealth[stage-1] : 32;
-  const baseAttack=king ? 18+Math.ceil(bonus*.65) : enemy ? rules.enemyAttack[stage-1] : 8;
+  const baseMaxHp=king ? (enemy ? rules.enemyKingHealth[stage-1] : stage===rules.stages ? rules.finalAllyKingHp : 215) : enemy ? rules.enemyHealth[stage-1] : 32;
+  const baseAttack=king ? (bonus===rules.stages ? rules.finalKingAttack : 18+Math.ceil(bonus*.65)) : enemy ? rules.enemyAttack[stage-1] : 8;
   const maxHp=baseMaxHp*factor;
   return {id,side,x,y,rank,king,wins,baseMaxHp,baseAttack,hp:maxHp,maxHp,attack:baseAttack*factor,
     defense:king ? 6+Math.floor(bonus/3) : 2,dead:false,pursuingKing:false,cooldown:0,immune:0};
@@ -134,7 +142,7 @@ export function carryForward(state) {
 
 export function startStage(stage, level, carry={}) {
   const map=makeMap(stage);
-  const units=[makeUnit(0,'blue',5,center,0,true),makeUnit(1,'red',map.castle.x,map.castle.y,0,true,stage)];
+  const units=[makeUnit(0,'blue',5,center,0,true,stage),makeUnit(1,'red',map.castle.x,map.castle.y,0,true,stage)];
   const soldiers=(carry.soldiers ?? []).filter(u=>u.side==='blue' && alive(u));
   let nextId=Math.max(2,carry.nextId ?? 2,...soldiers.map(u=>u.id+1));
   const additions=stage===1 ? rules.initialArmy : rules.reinforcements;
@@ -144,18 +152,44 @@ export function startStage(stage, level, carry={}) {
     const unit=soldiers[i] ? {...soldiers[i],x,y,cooldown:0,immune:0} : makeUnit(nextId++,'blue',x,y);
     units.push(unit);
   }
-  for (const {x,y} of map.spawns) {
+  const guards=[];
+  for (const {x,y,guard} of map.spawns) {
     const unit=makeUnit(nextId++,'red',x,y,0,false,stage);
     unit.homeX=x;unit.homeY=y;
+    if(guard) guards.push(unit.id);
     units.push(unit);
   }
-  return {stage,level,units,balanceVersion:4,clock:0,completed:[],event:null,result:null,attackMultiplier:1,defenseMultiplier:1,
+  return {stage,level,units,balanceVersion:5,roadGate:{guards,open:false,recovered:false},clock:0,completed:[],event:null,result:null,attackMultiplier:1,defenseMultiplier:1,
     questionHistory:newQuestionHistory(),carry,combatClock:0,effects:[],nextId,
     stats:stageStats(count),reports:carry.reports ?? []};
 }
 
 export function migrateProgress(state) {
-  if (!state || state.balanceVersion>=4) return state;
+  if (!state || state.balanceVersion>=5) return state;
+  if (state.balanceVersion<4 || state.balanceVersion===undefined) migrateSoldiers(state);
+  const {roadGate:gate,terrain}=makeMap(state.stage);
+  const king=state.units[0];
+  const direction=king.x>=gate.x ? 1 : -1;
+  const inDuel=state.event?.answer?.battle?.red;
+  const guards=state.result ? [] : army(state,'red').filter(u=>u.id!==inDuel)
+    .sort((a,b)=>distance(a,gate)-distance(b,gate)).slice(0,state.stage<5?2:3);
+  guards.forEach((u,i)=>{
+    u.x=u.homeX=gate.x+direction*(2+i);
+    u.y=u.homeY=gate.y;
+  });
+  // An old save can be standing in the column where the new wall was built.
+  for(const unit of state.units){
+    if (state.result || Math.round(unit.x)!==gate.x) continue;
+    unit.x=gate.x+(unit.x>=gate.x?.55:-.55);
+    const tile=terrain[Math.round(unit.y)][Math.round(unit.x)];
+    if (tile==='rock' || tile==='forest') unit.y=gate.y;
+  }
+  state.roadGate={guards:guards.map(u=>u.id),open:Boolean(state.result),recovered:Boolean(state.result)};
+  state.balanceVersion=5;
+  return state;
+}
+
+function migrateSoldiers(state) {
   for(const unit of state.units) {
     unit.wins=unit.king ? 0 : Math.max(0,unit.xp ?? 0);
     const factor=growthFor(unit.wins);
@@ -180,8 +214,7 @@ export function migrateProgress(state) {
   state.carry={soldiers:legacySoldiers,nextId:state.nextId,reports:[]};
   state.reports=[];
   state.stats=stageStats(null);
-  state.balanceVersion=4;
-  return state;
+
 }
 
 export const attackOf = (state,u) => u.attack*(u.side === 'blue' ? state.attackMultiplier : 1);
@@ -190,6 +223,7 @@ export function passable(map,state,x,y,side='blue') {
   const col = Math.floor(x+.5), row = Math.floor(y+.5);
   const terrain = map.terrain[row]?.[col];
   if (!terrain || terrain === 'rock' || terrain === 'forest') return false;
+  if (col===map.roadGate?.x && !state.roadGate.open) return false;
   const site = map.sites.find(site => site.x === col);
   return !site || state.completed.includes(site.id) || (side==='king' && site.id===state.completed.length);
 }
@@ -202,7 +236,7 @@ function move(map,state,u,dx,dy) {
 
 function steer(map,state,u,target,speed,dt) {
   let dx = target.x-u.x, dy=target.y-u.y;
-  const gate = map.sites.find(site => Math.floor(u.x+.5)===site.x ||
+  const gate = map.passages.find(site => Math.floor(u.x+.5)===site.x ||
     (u.x<site.x && target.x>site.x) || (u.x>site.x && target.x<site.x));
   if (gate) {
     if (Math.abs(u.x-gate.x)>1.55) {
@@ -254,13 +288,28 @@ function recruit(state,unit) {
   effect(state,unit,'寝返り','#89cafa');
 }
 
-const guardedKingHit=(state,attacker,defender)=>attacker.side==='red' && defender.king &&
-  defender.side==='blue' && (!attacker.king || state.stage<rules.stages);
+const guardedKingHit=(attacker,defender)=>attacker.side==='red' && defender.king && defender.side==='blue';
+
+function updateRoadGate(map,state,king) {
+  const gate=state.roadGate;
+  if (!gate.open && !state.units.some(u=>u.side==='red' && alive(u) && gate.guards.includes(u.id))) {
+    gate.open=true;
+  }
+  const lessonDone=map.roadGate.id===undefined ? state.completed.length===map.sites.length
+    : state.completed.includes(map.roadGate.id);
+  if (gate.open && !gate.recovered && king.x>=map.roadGate.x && lessonDone) {
+    gate.recovered=true;
+    for(const unit of [king,...army(state,'blue')]){
+      unit.hp=Math.min(unit.maxHp,unit.hp+unit.maxHp*rules.roadGateHeal);
+    }
+  }
+}
 
 export function strike(state,attacker,defender,random=Math.random) {
+  if (defender.king && defender.side==='red' && (!state.roadGate.recovered || state.completed.length!==3)) return;
   if (!alive(attacker) || !alive(defender) || attacker.immune>0 || defender.immune>0 ||
       attacker.side===defender.side || attacker.cooldown>0 || state.event || state.result) return;
-  if (guardedKingHit(state,attacker,defender)) {
+  if (guardedKingHit(attacker,defender)) {
     if (state.clock<(defender.guardUntil ?? 0)) return;
     defender.guardUntil=state.clock+rules.kingHitInterval;
     attacker.lastKingHit=state.clock;
@@ -348,7 +397,9 @@ export function answer(state,option,now) {
     case 'checkpoint': {
       const nearest=side=>army(state,side).sort((a,b)=>
         a.immune-b.immune || distance(a,event.site)-distance(b,event.site))[0];
-      const blue=nearest('blue'), red=nearest('red');
+      const blue=nearest('blue');
+      const red=army(state,'red').filter(u=>!state.roadGate.guards.includes(u.id))
+        .sort((a,b)=>a.immune-b.immune || distance(a,event.site)-distance(b,event.site))[0];
       if (blue && red) {
         battle={blue:blue.id,red:red.id,phase:'deploy',wait:0,turn:'blue',hit:null};
       } else {
@@ -451,6 +502,7 @@ export function tick(map,state,input,dt,now=Date.now()) {
   const length=Math.max(1,Math.hypot(input.x,input.y));
   move(map,state,king,input.x*7*dt/length,input.y*7*dt/length);
   markEnemyPursuit(state,king,previousX);
+  updateRoadGate(map,state,king);
   const site=map.sites[state.completed.length];
   if (site && distance(king,site)<.65) {
     visit(state,site,now);
@@ -464,7 +516,7 @@ export function tick(map,state,input,dt,now=Date.now()) {
     u.immune=Math.max(0,u.immune-dt);
     if (!u.king) (u.side==='blue'?blue:red).push(u);
   }
-  const teams=[[king,...blue],[enemyKing,...red]];
+  const teams=[[king,...blue],state.roadGate.recovered && state.completed.length===3?[enemyKing,...red]:red];
   state.combatClock-=dt;
   if (state.combatClock<=0) {
     state.combatClock=.12;
@@ -487,7 +539,7 @@ export function tick(map,state,input,dt,now=Date.now()) {
           if(bucket) nearby.push(...bucket);
         }
         const closest=findMeleeTarget(map,state,u,nearby);
-        if (index===1 && closest===king && guardedKingHit(state,u,king)) kingCandidates.push(u);
+        if (index===1 && closest===king && guardedKingHit(u,king)) kingCandidates.push(u);
         else if (closest) strike(state,u,closest);
         if (state.result) return;
       }
@@ -506,8 +558,9 @@ export function tick(map,state,input,dt,now=Date.now()) {
   const formation=state.direction ??= 1;
   if (input.x) state.direction=Math.sign(input.x);
   const broad=(state.stage>=8 && blue.length>=58) || (state.stage===7 && blue.length>=67);
-  const ranksAcross=blue.length<=25 ? 5 : broad ? 13 : 11;
-  const spacing=blue.length<=25 ? .26 : broad ? .53 : .49;
+  const finalFront=state.stage===rules.stages && blue.length>=48;
+  const ranksAcross=blue.length<=25 ? 5 : finalFront ? 15 : broad ? 13 : 11;
+  const spacing=blue.length<=25 ? .26 : finalFront ? .58 : broad ? .53 : .49;
   blue.forEach((u,i)=>{
     if (u.side!=='blue' || u.hp<=0) return;
     const column=Math.floor(i/ranksAcross), row=i%ranksAcross;
@@ -518,6 +571,6 @@ export function tick(map,state,input,dt,now=Date.now()) {
   moveEnemies(map,state,red,blue,dt,
     (u,dx,dy)=>move(map,state,u,dx,dy),
     u=>findMeleeTarget(map,state,u,teams[0]));
-  if (state.completed.length===3 && distance(enemyKing,king)<5) steer(map,state,enemyKing,king,2.6,dt);
+  if (state.roadGate.recovered && state.completed.length===3 && distance(enemyKing,king)<5) steer(map,state,enemyKing,king,2.6,dt);
   state.effects=state.effects.filter(item=>item.until>state.clock);
 }

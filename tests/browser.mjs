@@ -181,6 +181,7 @@ try {
       state.units=survivor?[blue,red,survivor]:[blue,red];
       blue.x=104.5;red.x=105;blue.y=red.y=11;
       state.completed=[0,1,2];
+      state.roadGate={guards:[],open:true,recovered:true};
       state.combatClock=0;
       ${defeated==='red'?'red.hp=1':'blue.hp=1;blue.cooldown=5'};
       localStorage.setItem("chiryaku-wars-v1",JSON.stringify(data));
@@ -206,6 +207,7 @@ try {
   await evaluate(`(() => {
     const data=${saved};
     data.progress.completed=[0,1];
+    data.progress.units.filter(u=>data.progress.roadGate.guards.includes(u.id)).forEach(u=>{u.dead=true;u.hp=0;});
     data.progress.units[0].x=78.3;
     data.progress.units[0].y=14;
     localStorage.setItem("chiryaku-wars-v1",JSON.stringify(data));
@@ -391,6 +393,7 @@ try {
     const ally=state.units[2], enemy=state.units.find(u=>u.side==='red'&&!u.king);
     ally.x=5.8;ally.y=11;ally.hp=1;
     enemy.x=6.5;enemy.y=11;
+    state.units=state.units.filter(u=>u.king || u.id===ally.id || u.id===enemy.id);
     state.units.filter(u=>u.side==='blue').forEach(u=>u.cooldown=2);
     data.progress=state;
     return JSON.stringify(data);
@@ -405,6 +408,33 @@ try {
   assert.equal(await evaluate(saved+'.progress.units.find(u=>u.id===2).dead'),true);
   assert.equal(await evaluate(saved+'.progress.stats.initial'),100);
   console.log('Stage 1 allied death was permanent across reload while the king remained alive');
+
+  const roadFixture=await evaluate(`(async () => {
+    const {startStage}=await import('./js/game.js');
+    const data=${saved}, stage=startStage(1,1);
+    stage.completed=[0,1,2];
+    const king=stage.units[0], ally=stage.units[2];
+    king.x=88.65; king.hp=80.123456; ally.x=88.45; ally.y=11; ally.hp=16;
+    stage.units=stage.units.filter(u=>u.king || u.id===ally.id || stage.roadGate.guards.includes(u.id));
+    stage.units.filter(u=>stage.roadGate.guards.includes(u.id)).forEach((u,i)=>{
+      u.x=89;u.y=11+i*.12;u.hp=1;u.cooldown=3;
+    });
+    data.progress=stage;
+    return JSON.stringify(data);
+  })()`);
+  await loadFixture(roadFixture);
+  await click('#resume');
+  await check('document.querySelector("#status").textContent.includes("80 / 215")');
+  await down('ArrowRight');
+  await check('document.querySelector("#notice").textContent.includes("部隊のHPが回復した！")');
+  await up('ArrowRight');
+  assert.equal(await evaluate(saved+'.progress.roadGate.recovered'),true);
+  await call('Page.reload');
+  await check('document.querySelector("#hero")?.width===544');
+  await click('#resume');
+  await check('!document.querySelector("#play").hidden');
+  assert.equal(await evaluate(saved+'.progress.roadGate.recovered'),true);
+  assert.equal(await evaluate('document.querySelector("#notice").hidden'),true);
 
   const lastStage=JSON.parse(largeSave);
   lastStage.progress.result='clear';

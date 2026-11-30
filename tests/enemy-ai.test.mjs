@@ -164,7 +164,7 @@ test('every stage infantryman starts pursuit on an X-axis pass and reaches attac
       const u={...soldier};
       const king={...roster.units[0],x:u.x+.01,cooldown:120};
       const state={...roster,units:[king,{...roster.units[1],hp:0},u],
-        effects:[],completed:[0,1,2]};
+        effects:[],completed:[0,1,2],roadGate:{guards:[],open:true,recovered:true}};
       markEnemyPursuit(state,king,u.x-.01);
       assert.equal(u.pursuingKing,true,'stage '+stage+' soldier '+u.id);
       king.x=5;

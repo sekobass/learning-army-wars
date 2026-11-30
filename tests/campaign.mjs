@@ -8,15 +8,21 @@ const random=seed=>()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/42949672
 const rates=(process.env.CAMPAIGN_RATES ?? '100,80,60,40').split(',').map(Number);
 const seedCount=Number(process.env.CAMPAIGN_SEEDS ?? 20);
 const original=Math.random;
+const rush=process.env.CAMPAIGN_MODE==='rush';
 
 function command(state,map) {
   const [king,enemy]=state.units;
-  const site=map.sites[state.completed.length], target=site ?? enemy;
+  const site=map.sites[state.completed.length] ?? (state.roadGate && !state.roadGate.recovered ? map.roadGate : null);
+  const target=site===map.roadGate ? {...site,x:site.x+.75} : site ?? enemy;
   const dx=target.x-king.x,dy=target.y-king.y;
   // Slow down near the enemy king while nearby allies can establish contact.
-  if(!site && dx>1.35 && dx<2.3 && state.units.some(u=>u.side==='blue' && !u.king && u.hp>0 &&
+  if(!rush && !site && dx>1.35 && dx<2.3 && state.units.some(u=>u.side==='blue' && !u.king && u.hp>0 &&
       u.x>king.x+.65 && Math.abs(u.x-king.x)<4 && Math.abs(u.y-king.y)<4)){
     return {x:0,y:Math.abs(dy)>.22?Math.sign(dy):0};
+  }
+  if(rush) {
+    return {x:site && Math.abs(dx)<1.3 && Math.abs(dy)>.22 ? 0 : dx<-.24?-1:1,
+      y:Math.abs(dy)>.22?Math.sign(dy):0};
   }
   return {x:Math.abs(dx)>.24 && !(site && Math.abs(dx)<1.3 && Math.abs(dy)>.22)?Math.sign(dx):0,
     y:Math.abs(dy)>.22?Math.sign(dy):0};
@@ -57,6 +63,8 @@ function stageRun(stage,carry,percent,seed) {
     hp:living.length?living.reduce((sum,u)=>sum+u.hp/u.maxHp,0)/living.length:null,
     ranks:[0,1,2,3].map(rank=>living.filter(u=>u.rank===rank).length)});
   return {stage,result:state.result ?? 'timeout',...(stageReport?stageReport(state):fallback()),
+    defeated:state.stats?.defeated ?? 0,
+    guardsCleared:state.roadGate ? state.roadGate.guards.filter(id=>!state.units.some(u=>u.id===id && u.side==='red' && u.hp>0)).length : 0,
     carry:state.result==='clear' ? carryForward?carryForward(state):
       {army:living.length,veterans:living.map(u=>u.xp).sort((a,b)=>b-a)} : null};
 }
@@ -65,7 +73,7 @@ try{
   for(const percent of rates){
     const byStage=Array.from({length:10},()=>[]);
     for(let i=0;i<seedCount;i++){
-      const seed=2026+i*7919;
+      const seed=2026+(i+Number(process.env.CAMPAIGN_SEED_OFFSET ?? 0))*7919;
       let carry={};
       for(let stage=1;stage<=10 && carry;stage++){
         const {carry:next,...sample}=stageRun(stage,carry,percent,seed);
@@ -79,6 +87,8 @@ try{
       const survivors=cleared.map(r=>r.survivors).sort((a,b)=>a-b);
       return {stage:i+1,attempts:rows.length,clears:cleared.length,total:seedCount,
         over:rows.filter(r=>r.result==='over').length,timeouts:rows.filter(r=>r.result==='timeout').length,
+        defeated:avg(rows,r=>r.defeated),minimumDefeated:cleared.length?Math.min(...cleared.map(r=>r.defeated)):null,
+        minimumGuards:cleared.length?Math.min(...cleared.map(r=>r.guardsCleared)):null,
         initial:avg(rows,r=>r.initial),deaths:avg(rows,r=>r.deaths),recruits:avg(rows,r=>r.recruits),
         survivors:avg(rows,r=>r.survivors),hp:avg(rows.filter(r=>r.hp!==null),r=>r.hp),
         ranks:rows.length?rows[0].ranks.map((_,rank)=>avg(rows,r=>r.ranks[rank])):[],

@@ -2,7 +2,7 @@ import {enableEnemyActivity,enemyActivitySnapshot} from './enemy-activity.js';
 import {makeMap,startStage,stageReport,carryForward,tick,answer,advance,army,attackOf,defenseOf,tickCheckpoint} from './game.js';
 import {facilities,rules} from './config.js';
 import {kinds,categories,newQuestionHistory} from './questions.js';
-import {drawHero,drawBattle,drawCheckpoint} from './draw.js';
+import {drawHero,drawBattle,drawCheckpoint,formatHp} from './draw.js';
 import {load,save,summary,csv} from './storage.js';
 
 const $=id=>document.getElementById(id);
@@ -349,7 +349,7 @@ function hud() {
   const metrics=[
     ['ステージ',`${state.stage}/${rules.stages}`],['学習','LV'+state.level],
     ['味方',blue.length+'人'],['敵',red.length+'人'],
-    ['王様HP',`${king.hp}/${king.maxHp}`],['味方平均HP',percent+'%'],
+    ['王様HP',`${formatHp(king)}`],['味方平均HP',percent+'%'],
     ['味方戦闘力',power([king,...blue])],['敵戦闘力',power([enemy,...red])]
   ];
   const signature=JSON.stringify(metrics);
@@ -360,7 +360,7 @@ function hud() {
     }));
   }
   const site=map.sites[state.completed.length];
-  const label=site ? `次の施設　${facilities[site.type].icon} ${facilities[site.type].name}　${state.completed.length}/3 通過` : '♜ 敵の城へ進軍';
+  const label=site===map.roadGate && !state.roadGate.open ? '▥ 関所の守備隊を倒す' : site ? `次の施設　${facilities[site.type].icon} ${facilities[site.type].name}　${state.completed.length}/3 通過` : !state.roadGate.open ? '▥ 防衛関所の守備隊を倒す' : !state.roadGate.recovered ? '▥ 防衛関所を通過する' : '♜ 敵の城へ進軍';
   $('site-label').textContent=label;
 }
 
@@ -435,9 +435,14 @@ function frame(time) {
     if(!pane.open && !state.event && !state.result && !document.hidden){
       accumulated+=dt;
       const direction=input();
+      const recovered=state.roadGate.recovered;
       while(accumulated>=timestep && !state.event && !state.result){
         tick(map,state,direction,timestep);
         accumulated-=timestep;
+      }
+      if (!recovered && state.roadGate.recovered) {
+        persist();
+        notify('部隊のHPが回復した！');
       }
       if(state.event){
         stopInput();persist();renderLesson();

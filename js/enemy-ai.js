@@ -10,6 +10,7 @@ function navigation(map,state) {
   const cell=(x,y)=>Math.round(x)+Math.round(y)*width;
   const point=index=>({x:index%width,y:Math.floor(index/width)});
   const closed=new Set(map.sites.filter(site=>!state.completed.includes(site.id)).map(site=>site.x));
+  if(map.roadGate && !state.roadGate.open) closed.add(map.roadGate.x);
   const open=new Uint8Array(width*height);
   map.terrain.forEach((row,y)=>row.forEach((kind,x)=>{
     if (kind!=='forest' && kind!=='rock' && !closed.has(x)) open[y*width+x]=1;
@@ -215,14 +216,17 @@ export function moveEnemies(map,state,enemies,blue,dt,move,meleeTarget) {
   if (gap(king,plan.marker)>.45**2) {
     plan.marker={x:king.x,y:king.y};plan.lastMoved=state.clock;
   }
-  if(plan.gates!==state.completed.length){
-    plan.gates=state.completed.length;plan.nav=navigation(map,state);plan.next=0;
+  const gateVersion=state.completed.length*2+Number(state.roadGate.open);
+  if(plan.gates!==gateVersion){
+    plan.gates=gateVersion;plan.nav=navigation(map,state);plan.next=0;
   }
   if(state.clock>=plan.next){
     plan.next=state.clock+stepTime;
     selectOrders(plan,map,state,enemies,[...blue.filter(u=>u.hp>0 && u.side==='blue' && !u.immune),king],king);
   }
   const nav=plan.nav;
+  const closedGates=map.sites.filter(site=>!state.completed.includes(site.id));
+  if(map.roadGate && !state.roadGate.open) closedGates.push(map.roadGate);
   const occupied=new Map();
   for(const u of enemies){
     if(u.side!=='red' || u.hp<=0) continue;
@@ -253,7 +257,7 @@ export function moveEnemies(map,state,enemies,blue,dt,move,meleeTarget) {
       if(chasing){
         log.target=target.id;
         if (u.pursuingKing) {
-          const gate=map.sites.filter(site=>!state.completed.includes(site.id) &&
+          const gate=closedGates.filter(site=>
             (u.x<site.x && target.x>=site.x || u.x>site.x && target.x<=site.x))
             .sort((a,b)=>Math.abs(a.x-u.x)-Math.abs(b.x-u.x))[0];
           x=gate ? gate.x+Math.sign(u.x-gate.x) : target.x;
