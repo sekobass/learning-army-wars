@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {answer,advance,army,makeMap,makeUnit,passable,startStage,strike,tick,tickCheckpoint,visit} from '../js/game.js';
-import {rules,rankStats} from '../js/config.js';
+import {answer,advance,army,makeMap,makeUnit,passable,startStage,carryForward,stageReport,strike,tick,tickCheckpoint,visit} from '../js/game.js';
+import {rules} from '../js/config.js';
 import {generateQuestion,bank,categories,newQuestionHistory,queueReview} from '../js/questions.js';
 import {csv,load,save,summary} from '../js/storage.js';
 
@@ -79,7 +79,7 @@ test('contact inflicts persistent damage, recruits defeated units and grants ran
   state.units=[...state.units.slice(0,2),blue,red];
   blue.x=red.x=8;blue.y=red.y=11;
   red.hp=1;
-  blue.hp=10;blue.xp=1;
+  blue.hp=10;
   strike(state,blue,red,()=>0);
   assert.equal(red.side,'blue');
   assert.equal(blue.rank,1);
@@ -120,14 +120,14 @@ test('quiz holds time and movement, locks answer, and reports victory exactly wh
       assert.equal(state.result,null);
       assert.deepEqual(state.units.map(({id,side})=>[id,side]),sides);
       assert.equal(army(state,'red').length,enemyCount);
-      assert.equal(army(state,'blue').length,10);
+      assert.equal(army(state,'blue').length,100);
       if(type==='village') assert.equal(state.defenseMultiplier,correct?1.01:.95);
       if(type==='spring') assert.equal(state.units[0].hp,correct?80+Math.round(state.units[0].maxHp*rules.springHeal):1);
       if(type==='training') assert.equal(state.attackMultiplier,correct?1.01:.95);
       if(type==='checkpoint') {
         assert.equal(advance(state,1250),false);
         finishCheckpoint(state);
-        assert.equal(army(state,correct?'red':'blue').length,correct?enemyCount-1:9);
+        assert.equal(army(state,correct?'red':'blue').length,correct?enemyCount-1:99);
       }
       assert.ok(advance(state,1300));
       assert.notEqual(state.event.question.category,q.category);
@@ -136,13 +136,13 @@ test('quiz holds time and movement, locks answer, and reports victory exactly wh
 });
 
 test('asymmetric army limits, shortage, and immunity during defection',()=>{
-  const state=startStage(10,1,{army:100});
+  const state=startStage(10,1,{soldiers:Array.from({length:200},(_,i)=>makeUnit(i+2,'blue',2,11))});
   const map=makeMap(10);
   assert.equal(army(state,'blue').length,rules.limits.blue);
   while(army(state,'red').length<400) state.units.push(makeUnit(state.nextId++,'red',103,11));
   visit(state,map.sites[0],0);
   assert.equal(answer(state,state.event.question.correct,1).correct,true);
-  assert.equal(army(state,'blue').length,50);
+  assert.equal(army(state,'blue').length,200);
   advance(state,1);
   state.units=state.units.filter(u=>u.king||u.side==='red');
   const q=state.event.question;
@@ -191,8 +191,7 @@ test('full campaign can clear all 10 stages at LV1',()=>{
       assert.equal(lessons,9);
       assert.deepEqual(state.completed,[0,1,2]);
       assert.equal(state.units[1].side,'red');
-      const veterans=army(state,'blue').map(u=>u.xp).sort((a,b)=>b-a);
-      carry={army:veterans.length,veterans};
+      carry=carryForward(state);
     }
   } finally {
     Math.random=original;
@@ -218,8 +217,8 @@ test('progress and answered question round-trip and stats/CSV match records',()=
   assert.equal(load(storage).data.answers.length,1);
 });
 
-test('450 soldiers can share a battlefield and resolve combat within the tick budget',()=>{
-  const state=startStage(10,1,{army:100});
+test('600 soldiers can share a battlefield and resolve combat within the tick budget',()=>{
+  const state=startStage(10,1,{soldiers:Array.from({length:200},(_,i)=>makeUnit(i+2,'blue',2,11))});
   const map=makeMap(10);
   while(army(state,'red').length<400) state.units.push(makeUnit(state.nextId++,'red',20,11));
   const [king,enemy]=state.units;
@@ -233,7 +232,7 @@ test('450 soldiers can share a battlefield and resolve combat within the tick bu
   const average=(performance.now()-start)/120;
   assert.ok(average<1000/30,`${average.toFixed(2)} ms averaged per tick`);
   assert.ok(state.units.some(u=>!u.king && u.hp<u.maxHp));
-  assert.ok(army(state,'blue').length<=50 && army(state,'red').length<=400);
+  assert.ok(army(state,'blue').length<=200 && army(state,'red').length<=400);
 });
 
 test('checkpoint deploys existing soldiers, resolves damage on contact and preserves the world clock',()=>{
@@ -257,10 +256,11 @@ test('checkpoint deploys existing soldiers, resolves damage on contact and prese
     assert.ok(red.hp<red.maxHp);
     assert.equal(red.side,'red');
     finishCheckpoint(state);
-    assert.equal(blue.side,correct?'blue':'red');
+    assert.equal(blue.side,'blue');
+    assert.equal(blue.dead,!correct);
     assert.equal(red.side,correct?'blue':'red');
     assert.ok((correct?blue:red).hp<(correct?blue:red).maxHp);
-    assert.ok((correct?red:blue).immune>0);
+    assert.equal(red.immune>0,correct);
     assert.equal(state.clock,0);
     assert.deepEqual(state.units[0],before[0]);
   }
@@ -303,8 +303,8 @@ test('enemy rosters increase across the campaign without exceeding the limit',()
   assert.deepEqual(counts,[30,60,90,120,150,180,210,240,270,300]);
 });
 
-test('enemy defection uses a 5% threshold, while an allied defeat always defects when space permits',()=>{
-  for(const [attackerSide,roll,result] of [['blue',.049,'blue'],['blue',.05,'defeated'],['red',.999,'red']]){
+test('enemy defection uses a 20% threshold and an allied defeat is always permanent',()=>{
+  for(const [attackerSide,roll,result] of [['blue',.199,'blue'],['blue',.20,'defeated'],['red',.999,'defeated']]){
     const state=startStage(1,1);
     const attacker=makeUnit(1000,attackerSide,8,11);
     const defender=makeUnit(1001,attackerSide==='blue'?'red':'blue',8,11);
@@ -313,7 +313,7 @@ test('enemy defection uses a 5% threshold, while an allied defeat always defects
     strike(state,attacker,defender,()=>roll);
     assert.equal(defender.hp>0?defender.side:'defeated',result);
   }
-  assert.deepEqual(rankStats(3),{hp:46,attack:13,defense:4.5,xp:9});
+
 });
 
 test('old saves resume the same stage and question with converted stats, and preserve history',()=>{
@@ -333,9 +333,9 @@ test('old saves resume the same stage and question with converted stats, and pre
   assert.equal(data.progress.stage,3);
   assert.deepEqual(data.answers,original.answers);
   assert.deepEqual(data.clears,original.clears);
-  assert.equal(data.progress.units[2].hp,23);
-  assert.equal(data.progress.defenseMultiplier,1.05);
-  assert.equal(data.progress.attackMultiplier,.70);
+  assert.equal(data.progress.units[2].hp,30);
+  assert.equal(data.progress.defenseMultiplier,1.9);
+  assert.equal(data.progress.attackMultiplier,.01);
   visit(data.progress,makeMap(3).sites[0],0);
   const id=data.progress.event.question.id;
   save(data,storage);
@@ -373,30 +373,32 @@ test('partial joystick deflection scales movement and diagonals stay within full
   }
 });
 
-test('enemy soldiers have 1.2x HP and 0.85x melee damage without changing rank stats or cooldown',()=>{
+test('stage-specific enemies use the configured starting values and common cooldown',()=>{
   const state=startStage(1,1);
   const blue=makeUnit(1000,'blue',12,11), red=makeUnit(1001,'red',12,11);
-  assert.equal(red.maxHp,blue.maxHp*1.2);
-  assert.equal(red.attack,blue.attack);
+  assert.equal(red.maxHp,rules.enemyHealth[0]);
+  assert.equal(red.attack,rules.enemyAttack[0]);
   assert.equal(red.defense,blue.defense);
   strike(state,red,blue,()=>0);
-  assert.equal(blue.hp,27);
+  assert.equal(blue.hp,32-Math.round((red.attack-2)*rules.enemyHitMultiplier));
   strike(state,blue,red,()=>0);
   assert.equal(red.hp,red.maxHp-6);
   assert.equal(red.cooldown,.68);
   assert.equal(blue.cooldown,.68);
 });
 
-test('a promotion changes maximum HP but does not restore combat damage',()=>{
+test('a victory changes maximum HP while preserving the damage fraction',()=>{
   const state=startStage(1,1);
   for (const side of ['blue','red']){
     const attacker=makeUnit(1000,side,12,11);
     const defender=makeUnit(1001,side==='blue'?'red':'blue',12,11);
-    attacker.xp=1;attacker.hp=17;defender.hp=1;
+    attacker.hp=17;defender.hp=1;
+    const fraction=attacker.hp/attacker.maxHp;
     strike(state,attacker,defender,()=>.5);
     assert.equal(attacker.rank,1);
-    assert.equal(attacker.maxHp,rankStats(1).hp*(side==='blue'?1:1.2));
-    assert.equal(attacker.hp,17);
+    assert.equal(attacker.maxHp,attacker.baseMaxHp*1.05);
+    assert.equal(attacker.attack,attacker.baseAttack*1.05);
+    assert.ok(Math.abs(attacker.hp/attacker.maxHp-fraction)<1e-9);
   }
 });
 
@@ -442,10 +444,82 @@ test('version-2 saved wounds, allies, and active pursuits survive the enemy HP m
   blue.hp=11;
   const storage={getItem:()=>JSON.stringify({progress:state})};
   const {data}=load(storage);
-  assert.equal(data.progress.balanceVersion,3);
-  assert.equal(data.progress.units.find(u=>u.id===wounded.id).maxHp,38.4);
+  assert.equal(data.progress.balanceVersion,4);
+  assert.equal(data.progress.units.find(u=>u.id===wounded.id).maxHp,32);
   assert.equal(data.progress.units.find(u=>u.id===wounded.id).hp,19);
   assert.equal(data.progress.units.find(u=>u.id===wounded.id).pursuingKing,true);
-  assert.equal(data.progress.units.find(u=>u.id===full.id).hp,38.4);
+  assert.equal(data.progress.units.find(u=>u.id===full.id).hp,32);
   assert.equal(data.progress.units.find(u=>u.id===blue.id).hp,11);
+});
+
+test('defeat is counted once, growth caps at 200%, and both units keep their identities',()=>{
+  const state=startStage(1,1);
+  const unit=state.units[2];
+  unit.hp=16;
+  for(let i=0;i<22;i++){
+    const foe=makeUnit(state.nextId++,'red',6,11);
+    foe.hp=1;
+    state.units.push(foe);
+    unit.cooldown=0;
+    strike(state,unit,foe,()=>.99);
+    assert.equal(foe.dead,true);
+    unit.cooldown=0;
+    strike(state,unit,foe,()=>0);
+    assert.equal(unit.wins,i+1);
+  }
+  assert.equal(unit.rank,4);
+  assert.equal(unit.maxHp,64);
+  assert.equal(unit.attack,16);
+  assert.ok(Math.abs(unit.hp-32)<1e-9);
+  assert.equal(stageReport(state).defeated,22);
+});
+
+test('a wounded veteran and recruit survive stage carry, reload, and retry without healing or duplicating',()=>{
+  const first=startStage(1,1);
+  const veteran=first.units[2], dead=first.units[3], recruit=first.units.find(u=>u.side==='red'&&!u.king);
+  veteran.hp=14;
+  recruit.hp=1;recruit.pursuingKing=true;
+  const oldAttack=recruit.attack, oldMax=recruit.maxHp;
+  strike(first,veteran,recruit,()=>0);
+  assert.equal(recruit.side,'blue');
+  assert.equal(recruit.attack,oldAttack);
+  assert.equal(recruit.maxHp,oldMax);
+  assert.equal(recruit.hp,oldMax/2);
+  assert.equal(recruit.pursuingKing,false);
+  const red=first.units.find(u=>u.side==='red'&&!u.king);
+  dead.hp=1;
+  strike(first,red,dead,()=>0);
+  const carry=carryForward(first);
+  const second=startStage(2,1,carry);
+  assert.equal(second.stats.initial,110);
+  assert.equal(second.reports[0].deaths,1);
+  assert.ok(!second.units.some(u=>u.id===dead.id));
+  for(const template of [veteran,recruit]){
+    const unit=second.units.find(u=>u.id===template.id);
+    for(const field of ['hp','maxHp','baseMaxHp','attack','baseAttack','wins','rank','dead','side']){
+      assert.equal(unit[field],template[field],field);
+    }
+  }
+  const fresh=army(second,'blue').slice(-10);
+  assert.ok(fresh.every(u=>u.hp===32&&u.maxHp===32&&u.attack===8&&u.wins===0));
+  assert.equal(new Set(second.units.map(u=>u.id)).size,second.units.length);
+  let raw;
+  const storage={setItem:(_,value)=>raw=value,getItem:()=>raw};
+  save({progress:second},storage);
+  const loaded=load(storage).data.progress;
+  assert.equal(loaded.units.length,second.units.length);
+  assert.deepEqual(loaded.reports,second.reports);
+  const retry=startStage(2,1,loaded.carry);
+  assert.deepEqual(retry.units,second.units);
+});
+
+test('a full allied roster does not add or revive a defeated enemy',()=>{
+  const carry={soldiers:Array.from({length:200},(_,i)=>makeUnit(i+2,'blue',3,11))};
+  const state=startStage(2,1,carry);
+  const defender=army(state,'red')[0];defender.hp=1;
+  strike(state,state.units[2],defender,()=>0);
+  assert.equal(army(state,'blue').length,200);
+  assert.equal(defender.dead,true);
+  assert.equal(stageReport(state).recruits,0);
+  assert.equal(stageReport(state).defeated,1);
 });

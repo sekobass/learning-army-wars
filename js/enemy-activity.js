@@ -39,3 +39,8 @@ export function enemyActivitySnapshot(state) {
         x:u.x,y:u.y,cooldown:u.cooldown,immune:u.immune,reason};
     })};
 }
+
+export function clearEnemyOrder(unit) {
+  const log=activity.get(unit);
+  if (log) log.target=null;
+}

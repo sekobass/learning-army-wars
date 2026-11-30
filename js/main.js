@@ -1,5 +1,5 @@
 import {enableEnemyActivity,enemyActivitySnapshot} from './enemy-activity.js';
-import {makeMap,startStage,tick,answer,advance,army,attackOf,defenseOf,tickCheckpoint} from './game.js';
+import {makeMap,startStage,stageReport,carryForward,tick,answer,advance,army,attackOf,defenseOf,tickCheckpoint} from './game.js';
 import {facilities,rules} from './config.js';
 import {kinds,categories,newQuestionHistory} from './questions.js';
 import {drawHero,drawBattle,drawCheckpoint} from './draw.js';
@@ -310,12 +310,30 @@ function resultPanel() {
       data.clears.push({date:new Date().toISOString(),stage:state.stage,level:state.level});
       state.recorded=true;
     }
-    const veterans=army(state,'blue').map(u=>u.xp).sort((a,b)=>b-a);
+    const report=stageReport(state);
+    const stats=create('dl','','battle-report');
+    const rate=(correct,total)=>total ? Math.round(100*correct/total)+'%' : '—';
+    for(const [label,value] of [
+      ['開始時の味方',report.initial===null?'—':report.initial+'人'],['敵兵撃破',report.defeated+'人'],
+      ['味方兵死亡',report.deaths+'人'],['寝返りで加入',report.recruits+'人'],
+      ['味方生存',report.survivors+'人'],
+      ['階級別',report.ranks.map((count,i)=>rules.ranks[i].name+' '+count+'人').join(' ／ ')],
+      ['平均HP残存率',report.hp===null?'—':Math.round(report.hp*100)+'%'],
+      ['学習正解率',rate(report.correct,report.answered)],['次ステージの新兵',report.reinforcement+'人']
+    ]) stats.append(create('dt',label),create('dd',value));
+    const totals=create('section');
+    if(state.stage===rules.stages) {
+      const reports=[...state.reports,report];
+      const total=key=>reports.reduce((sum,row)=>sum+row[key],0);
+      totals.append(create('h3','累計戦績'),
+        create('p',`記録 ${reports.length}ステージ ／ 敵兵撃破 ${total('defeated')}人 ／ 味方兵死亡 ${total('deaths')}人 ／ 寝返り加入 ${total('recruits')}人`),
+        create('p',`学習 ${total('correct')}/${total('answered')}問正解（${rate(total('correct'),total('answered'))}）`));
+    }
     const next=state.stage<rules.stages
-      ? button('次のステージ',()=>begin(state.stage+1,{army:veterans.length,veterans}),'gold')
+      ? button('次のステージ',()=>begin(state.stage+1,carryForward(state)),'gold')
       : button('タイトルへ',showTitle,'gold');
     panel(state.stage===rules.stages?'全10ステージ クリア！':`ステージ ${state.stage} クリア！`,
-      create('p','敵の王を倒しました。'),
+      stats,...(state.stage===rules.stages?[totals]:[]),
       actions(next,...(state.stage<rules.stages?[button('タイトルへ',showTitle)]:[])));
   } else {
     panel('ゲームオーバー',create('p','味方の王様が倒れました。'),

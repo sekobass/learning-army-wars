@@ -1,6 +1,6 @@
-import { recordEnemyAttack, trackEnemy } from './enemy-activity.js';
-import { moveEnemies, markEnemyPursuit } from './enemy-ai.js';
-import { rules, rankStats } from './config.js';
+import { recordEnemyAttack, clearEnemyOrder } from './enemy-activity.js';
+import { moveEnemies, markEnemyPursuit, releaseEnemy } from './enemy-ai.js';
+import { rules, rankFor, growthFor } from './config.js';
 import { generateQuestion, newQuestionHistory, queueReview } from './questions.js';
 
 export const width = 112;
@@ -103,78 +103,87 @@ function connectSpawnRoutes(terrain,sites,spawns) {
   }
 }
 
-const soldierHp = (base,side) => side==='red' ? base*rules.enemyHpMultiplier : base;
-
 export function makeUnit(id, side, x, y, rank=0, king=false, stage=1) {
-  const stats = rankStats(rank);
-  const bonus = king && side === 'red' ? stage : 0;
-  const maxHp = king ? (side === 'blue' ? 215 : 68+bonus*5) : soldierHp(stats.hp,side);
-  return {id,side,x,y,rank,king,hp:maxHp,maxHp,attack:king ? 18+Math.ceil(bonus*.65) : stats.attack,
-    defense:king ? 6+Math.floor(bonus/3) : stats.defense, xp:stats.xp, cooldown:0, immune:0};
+  const wins=king ? 0 : rules.ranks[rank].wins;
+  const factor=growthFor(wins);
+  const enemy=side==='red', bonus=king && enemy ? stage : 0;
+  const baseMaxHp=king ? (enemy ? rules.enemyKingHealth[stage-1] : 215) : enemy ? rules.enemyHealth[stage-1] : 32;
+  const baseAttack=king ? 18+Math.ceil(bonus*.65) : enemy ? rules.enemyAttack[stage-1] : 8;
+  const maxHp=baseMaxHp*factor;
+  return {id,side,x,y,rank,king,wins,baseMaxHp,baseAttack,hp:maxHp,maxHp,attack:baseAttack*factor,
+    defense:king ? 6+Math.floor(bonus/3) : 2,dead:false,pursuingKing:false,cooldown:0,immune:0};
+}
+
+const alive=u=>!u.dead && u.hp>0;
+export const army=(state,side)=>state.units.filter(u=>u.side===side && !u.king && alive(u));
+const stageStats=initial=>({initial,defeated:0,deaths:0,recruits:0,answered:0,correct:0});
+
+export function stageReport(state) {
+  const soldiers=army(state,'blue');
+  const ranks=rules.ranks.map(()=>0);
+  soldiers.forEach(u=>ranks[u.rank]++);
+  return {stage:state.stage,...state.stats,ranks,survivors:soldiers.length,
+    hp:soldiers.length ? soldiers.reduce((sum,u)=>sum+u.hp/u.maxHp,0)/soldiers.length : null,
+    reinforcement:state.stage<rules.stages ? Math.min(rules.reinforcements,rules.limits.blue-soldiers.length) : 0};
+}
+
+export function carryForward(state) {
+  return {soldiers:army(state,'blue').map(u=>({...u})),nextId:state.nextId,
+    reports:[...state.reports,stageReport(state)]};
 }
 
 export function startStage(stage, level, carry={}) {
-  const map = makeMap(stage);
-  const player = makeUnit(0,'blue',5,center,0,true);
-  const units = [player, makeUnit(1,'red',map.castle.x,map.castle.y,0,true,stage)];
-  const count = Math.min(rules.limits.blue, Math.max(rules.initialArmy,carry.army ?? 0));
-  for (let i=0; i<count; i++) {
-    const soldier = makeUnit(i+2,'blue',2+(i%4)*.65,center-3+(Math.floor(i/4)%10)*.63);
-    if (carry.veterans?.[i]) {
-      soldier.xp = carry.veterans[i];
-      promote(soldier);
-      soldier.hp = soldier.maxHp;
-    }
-    units.push(soldier);
+  const map=makeMap(stage);
+  const units=[makeUnit(0,'blue',5,center,0,true),makeUnit(1,'red',map.castle.x,map.castle.y,0,true,stage)];
+  const soldiers=(carry.soldiers ?? []).filter(u=>u.side==='blue' && alive(u));
+  let nextId=Math.max(2,carry.nextId ?? 2,...soldiers.map(u=>u.id+1));
+  const additions=stage===1 ? rules.initialArmy : rules.reinforcements;
+  const count=Math.min(rules.limits.blue,soldiers.length+additions);
+  for (let i=0;i<count;i++) {
+    const x=1.5+(i%12)*.55, y=center-3.6+Math.floor(i/12)*.45;
+    const unit=soldiers[i] ? {...soldiers[i],x,y,cooldown:0,immune:0} : makeUnit(nextId++,'blue',x,y);
+    units.push(unit);
   }
-  for (const [i,{x,y}] of map.spawns.entries()) {
-    const rank=Math.min(2, Math.floor((stage-1+(i%7))/7));
-    const unit=makeUnit(units.length,'red',x,y,rank);
+  for (const {x,y} of map.spawns) {
+    const unit=makeUnit(nextId++,'red',x,y,0,false,stage);
     unit.homeX=x;unit.homeY=y;
     units.push(unit);
   }
-  return {stage,level,units,balanceVersion:3,clock:0,completed:[],event:null,result:null,attackMultiplier:1,defenseMultiplier:1,
-    questionHistory:newQuestionHistory(),carry,combatClock:0,effects:[],nextId:units.length};
+  return {stage,level,units,balanceVersion:4,clock:0,completed:[],event:null,result:null,attackMultiplier:1,defenseMultiplier:1,
+    questionHistory:newQuestionHistory(),carry,combatClock:0,effects:[],nextId,
+    stats:stageStats(count),reports:carry.reports ?? []};
 }
 
 export function migrateProgress(state) {
-  if (!state || state.balanceVersion>=3) return state;
-  if (state.balanceVersion!==2) migrateLegacyProgress(state);
-  for (const u of state.units) {
-    if (u.king || u.side!=='red') continue;
-    const wasFull=u.hp>=u.maxHp && u.hp>0;
-    u.maxHp=soldierHp(rankStats(u.rank).hp,u.side);
-    if (wasFull) u.hp=u.maxHp;
+  if (!state || state.balanceVersion>=4) return state;
+  for(const unit of state.units) {
+    unit.wins=unit.king ? 0 : Math.max(0,unit.xp ?? 0);
+    const factor=growthFor(unit.wins);
+    unit.rank=rankFor(unit.wins);
+    unit.baseMaxHp=unit.maxHp/factor;
+    unit.baseAttack=unit.attack/factor;
+    unit.dead=unit.hp<=0;
+    unit.pursuingKing=Boolean(unit.pursuingKing);
+    delete unit.xp;
   }
-  state.balanceVersion=3;
+  state.attackMultiplier ??= 1;
+  state.defenseMultiplier ??= 1;
+  state.nextId=Math.max(state.nextId ?? 2,...state.units.map(u=>u.id+1));
+  // Earlier saves stored the retry input as a count and XP list, without wounds or IDs.
+  const previous=state.carry ?? {};
+  const legacySoldiers=Array.from({length:previous.army ?? 0},(_,i)=>{
+    const unit=makeUnit(state.nextId++,'blue',2,center);
+    unit.wins=previous.veterans?.[i] ?? 0;
+    applyGrowth(unit);
+    return unit;
+  });
+  state.carry={soldiers:legacySoldiers,nextId:state.nextId,reports:[]};
+  state.reports=[];
+  state.stats=stageStats(null);
+  state.balanceVersion=4;
   return state;
 }
 
-function migrateLegacyProgress(state) {
-  for (const u of state.units) {
-    if (u.king) {
-      const fresh=makeUnit(u.id,u.side,u.x,u.y,0,true,state.stage);
-      u.hp=u.hp>0 ? Math.max(1,Math.round(u.hp*fresh.maxHp/u.maxHp)) : 0;
-      u.maxHp=fresh.maxHp;u.attack=fresh.attack;u.defense=fresh.defense;
-      continue;
-    }
-    const stats=rankStats(u.rank);
-    u.hp=u.hp>0 ? Math.max(1,Math.round(u.hp*stats.hp/u.maxHp)) : 0;
-    u.maxHp=stats.hp;u.attack=stats.attack;u.defense=stats.defense;
-    if (u.side==='red') {u.homeX ??= u.x;u.homeY ??= u.y;}
-  }
-  state.attackMultiplier=clamp(state.attackMultiplier ?? 1,rules.minimumMultiplier,rules.maximumMultiplier);
-  state.defenseMultiplier=clamp(state.defenseMultiplier ?? 1,rules.minimumMultiplier,rules.maximumMultiplier);
-  // Preserve any participants of an unfinished checkpoint battle during migration.
-  const battle=state.event?.answer?.battle;
-  const preferred=new Set([battle?.blue,battle?.red]);
-  const excess=new Set(army(state,'blue').sort((a,b)=>
-    Number(preferred.has(b.id))-Number(preferred.has(a.id)) || b.xp-a.xp || a.id-b.id
-  ).slice(rules.limits.blue).map(u=>u.id));
-  state.units=state.units.filter(u=>!excess.has(u.id));
-}
-
-export const army = (state,side) => state.units.filter(u => u.side === side && !u.king && u.hp>0);
 export const attackOf = (state,u) => u.attack*(u.side === 'blue' ? state.attackMultiplier : 1);
 export const defenseOf = (state,u) => u.defense*(u.side === 'blue' ? (state.defenseMultiplier ?? 1) : 1);
 export function passable(map,state,x,y,side='blue') {
@@ -220,44 +229,38 @@ function effect(state,u,label,color) {
   if (state.effects.length>100) state.effects.shift();
 }
 
-function promote(u) {
-  while (rules.ranks[u.rank+1]?.xp <= u.xp) {
-    const stats=rankStats(++u.rank);
-    u.maxHp=soldierHp(stats.hp,u.side);
-    u.attack=stats.attack;
-    u.defense=stats.defense;
-  }
+function applyGrowth(unit) {
+  const fraction=unit.hp/unit.maxHp;
+  const factor=growthFor(unit.wins);
+  unit.rank=rankFor(unit.wins);
+  unit.maxHp=unit.baseMaxHp*factor;
+  unit.attack=unit.baseAttack*factor;
+  unit.hp=unit.maxHp*fraction;
 }
 
-function turn(state,u,side) {
-  if (army(state,side).length >= rules.limits[side]) {
-    // A defeated recruit waits off the battlefield if the winning army is full.
-    u.hp=0;
-    return false;
-  }
-  u.side=side;
-  delete u.pursuingKing;
-  delete u.lastMelee;
-  delete u.lastKingHit;
-  if(side==='red'){
-    u.homeX=u.x;u.homeY=u.y;
-    u.pursuingKing=true;
-    trackEnemy(state,u);
-  }
-  u.maxHp=soldierHp(rankStats(u.rank).hp,side);
-  u.hp=Math.max(1,Math.round(u.maxHp*rules.turnHealth));
-  u.immune=rules.immunity;
-  u.cooldown=rules.immunity;
-  effect(state,u,'寝返り',side==='blue' ? '#89cafa' : '#ff8a80');
-  return true;
+function recruit(state,unit) {
+  unit.side='blue';
+  unit.pursuingKing=false;
+  clearEnemyOrder(unit);
+  releaseEnemy(state,unit);
+  delete unit.homeX;
+  delete unit.homeY;
+  delete unit.lastMelee;
+  delete unit.lastKingHit;
+  unit.hp=unit.maxHp*rules.turnHealth;
+  unit.immune=rules.immunity;
+  unit.cooldown=rules.immunity;
+  state.stats.recruits++;
+  effect(state,unit,'寝返り','#89cafa');
 }
 
-const isAttackOnAlliedKing = (attacker,defender) => attacker.side==='red' && defender.king && defender.side==='blue';
+const guardedKingHit=(state,attacker,defender)=>attacker.side==='red' && defender.king &&
+  defender.side==='blue' && (!attacker.king || state.stage<rules.stages);
 
 export function strike(state,attacker,defender,random=Math.random) {
-  if (attacker.hp<=0 || defender.hp<=0 || attacker.immune>0 || defender.immune>0 ||
+  if (!alive(attacker) || !alive(defender) || attacker.immune>0 || defender.immune>0 ||
       attacker.side===defender.side || attacker.cooldown>0 || state.event || state.result) return;
-  if (isAttackOnAlliedKing(attacker,defender)) {
+  if (guardedKingHit(state,attacker,defender)) {
     if (state.clock<(defender.guardUntil ?? 0)) return;
     defender.guardUntil=state.clock+rules.kingHitInterval;
     attacker.lastKingHit=state.clock;
@@ -278,17 +281,24 @@ function combatHit(state,attacker,defender,damage,random) {
   defender.hp=Math.max(0,defender.hp-damage);
   effect(state,defender,'−'+Number(damage.toFixed(2)),'#ffdf9a');
   if (defender.hp>0) return false;
-  delete defender.pursuingKing;
-  if (!attacker.king) {
-    attacker.xp++;
-    promote(attacker);
+  defender.pursuingKing=false;
+  if (!defender.king && !attacker.king) {
+    attacker.wins++;
+    applyGrowth(attacker);
   }
   effect(state,attacker,'勝利','#fff1b1');
   effect(state,defender,'敗北','#ff9e93');
   if (defender.king) {
+    defender.dead=true;
     state.result=defender.side==='red' ? 'clear' : 'over';
-  } else if (defender.side==='blue' || random()<rules.enemyDefection) {
-    turn(state,defender,attacker.side);
+  } else if(defender.side==='blue') {
+    defender.dead=true;
+    state.stats.deaths++;
+  } else {
+    state.stats.defeated++;
+    const joins=random()<rules.enemyDefection;
+    if (joins && army(state,'blue').length<rules.limits.blue) recruit(state,defender);
+    else defender.dead=true;
   }
   return true;
 }
@@ -309,6 +319,8 @@ export function answer(state,option,now) {
   if (!event || event.answer || !event.question.options.includes(option)) return null;
   const q=event.question;
   const correct=option===q.correct;
+  state.stats.answered++;
+  state.stats.correct+=Number(correct);
   let change='';
   let battle=null;
   const adjust=(key,label)=>{
@@ -407,7 +419,7 @@ export function advance(state,now) {
   if (++event.index===3) {
     state.completed.push(event.site.id);
     state.event=null;
-    state.units=state.units.filter(u=>u.king || u.hp>0);
+
   } else {
     event.answer=null;
     openQuestion(state,now);
@@ -475,7 +487,7 @@ export function tick(map,state,input,dt,now=Date.now()) {
           if(bucket) nearby.push(...bucket);
         }
         const closest=findMeleeTarget(map,state,u,nearby);
-        if (index===1 && closest===king) kingCandidates.push(u);
+        if (index===1 && closest===king && guardedKingHit(state,u,king)) kingCandidates.push(u);
         else if (closest) strike(state,u,closest);
         if (state.result) return;
       }
@@ -489,19 +501,21 @@ export function tick(map,state,input,dt,now=Date.now()) {
       strike(state,next,king);
       if(state.result) return;
     }
-    state.units=state.units.filter(u=>u.king || u.hp>0);
+
   }
   const formation=state.direction ??= 1;
   if (input.x) state.direction=Math.sign(input.x);
+  const broad=(state.stage>=8 && blue.length>=58) || (state.stage===7 && blue.length>=67);
+  const ranksAcross=blue.length<=25 ? 5 : broad ? 13 : 11;
+  const spacing=blue.length<=25 ? .26 : broad ? .53 : .49;
   blue.forEach((u,i)=>{
     if (u.side!=='blue' || u.hp<=0) return;
-    const column=Math.floor(i/7), row=i%7;
+    const column=Math.floor(i/ranksAcross), row=i%ranksAcross;
     const target={x:clamp(king.x+formation*(1.65-column*.58),1,width-2),
-      y:clamp(king.y+(row-3)*.55,1,height-2)};
+      y:clamp(king.y+(row-(ranksAcross-1)/2)*spacing,1,height-2)};
     steer(map,state,u,target,8.3,dt);
   });
-  const recruits=blue.filter(u=>u.side==='red' && u.hp>0);
-  moveEnemies(map,state,recruits.length?[...red,...recruits]:red,blue,dt,
+  moveEnemies(map,state,red,blue,dt,
     (u,dx,dy)=>move(map,state,u,dx,dy),
     u=>findMeleeTarget(map,state,u,teams[0]));
   if (state.completed.length===3 && distance(enemyKing,king)<5) steer(map,state,enemyKing,king,2.6,dt);

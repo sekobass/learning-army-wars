@@ -104,7 +104,7 @@ test('an X-axis pass marks every live enemy, including distant castle guards',()
   run(map,state,1/30,{x:1,y:0});
   assert.ok(guards.every(u=>u.pursuingKing));
   assert.ok(dist(king,distant)>5);
-  assert.equal(state.units[1].pursuingKing,undefined);
+  assert.equal(state.units[1].pursuingKing,false);
   run(map,state,.5,{x:-1,y:0});
   assert.ok(guards.every(u=>u.pursuingKing));
 });
@@ -132,7 +132,7 @@ test('defeat and defection clear an individual pursuit flag',()=>{
     const enemy=squad[0];
     enemy.hp=1;enemy.pursuingKing=true;
     strike(state,ally,enemy,()=>roll);
-    assert.equal(enemy.pursuingKing,undefined);
+    assert.equal(enemy.pursuingKing,false);
     assert.ok(roll===0?enemy.side==='blue':enemy.hp===0);
   }
 });
@@ -177,25 +177,18 @@ test('every stage infantryman starts pursuit on an X-axis pass and reaches attac
   }
 });
 
-test('leftward X passes trigger pursuit, and defections are initialized even far from the king',()=>{
-  const {state,map,king,ally,groups:[squad]}=scenario(7,[[20,13]]);
+test('leftward X passes trigger pursuit, and recruited enemies clear their old order',()=>{
+  const {state,king,ally,groups:[squad]}=scenario(7,[[20,13]]);
   king.x=19.99;king.y=5;
   markEnemyPursuit(state,king,20.5);
   assert.ok(squad.every(u=>u.pursuingKing));
-  king.x=6;king.y=11;ally.x=19;ally.y=11;ally.hp=1;
   const red=squad[0];
-  strike(state,red,ally,()=>0);
-  assert.equal(ally.pursuingKing,true);
-  assert.equal(ally.side,'red');
+  red.hp=1;
+  strike(state,ally,red,()=>0);
+  assert.equal(red.pursuingKing,false);
+  assert.equal(red.side,'blue');
   const resumed=JSON.parse(JSON.stringify(state));
-  resumed.units= resumed.units.filter(u=>u.king || u.id===ally.id);
-  resumed.units[0].cooldown=20;
-  const renewed=resumed.units[2];
-  run(map,resumed,1);
-  assert.equal(enemyActivitySnapshot(resumed).soldiers[0].reason,'immunity');
-  run(map,resumed,8);
-  assert.equal(renewed.pursuingKing,true);
-  assert.ok(enemyActivitySnapshot(resumed).soldiers[0].attacks>0);
+  assert.equal(resumed.units.find(u=>u.id===red.id).side,'blue');
 });
 
 test('a blocked pursuit schedules a replan at two active seconds and resumes when the route clears',()=>{
@@ -224,7 +217,7 @@ test('in-range pursuers take turns hitting the king and immediately retarget a d
   ally.x=10.8;ally.y=11;ally.hp=1;ally.cooldown=30;
   for(const u of squad) u.pursuingKing=true;
   run(map,state,.2);
-  assert.equal(ally.side,'red');
+  assert.equal(ally.dead,true);
   run(map,state,4);
   for(const u of squad) assert.ok(activityOf(u).attacks>0,'soldier '+u.id);
   assert.ok(squad.some(u=>activityOf(u).target===king.id));

@@ -39,7 +39,11 @@ function soldier(c,u,x,y,s) {
   pix('#e8b984',-2,-7,5,4);
   pix(u.king?'#f8d272':'#b6bdae',-3,-9,7,2);
   if(u.king){pix('#f8d272',-3,-11,1,2);pix('#f8d272',0,-11,1,2);pix('#f8d272',3,-11,1,2);}
-  else if(u.rank){pix(light,1,-10,2,2);}
+  else if(u.rank){
+    const insignia=['','#e5e0c6','#9ee1a7','#e7a2ff','#ffe192'][u.rank];
+    pix(insignia,1,-10,2,2);
+    if(u.rank>=2) pix(insignia,-4,-2,u.rank,2);
+  }
   pix('#cddacf',5,-6,1,7);pix('#ecd69c',4,-1,3,1);
   if(u.hp<u.maxHp){pix('#332a27',-4,6,8,1);pix(light,-4,6,8*u.hp/u.maxHp,1);}
 }
@@ -100,7 +104,7 @@ export function drawBattle(canvas,minimap,map,state) {
     c.fillStyle='#29362e';c.fillText(opened?'✓':info.icon,X(site.x),Y(site.y)+4);
   }
   tower(c,X(map.castle.x),Y(map.castle.y)-s*.8,s*2.8);
-  const visible=state.units.filter(u=>u.hp>0 && X(u.x)>=-20 && X(u.x)<=w+20 && Y(u.y)>=-20 && Y(u.y)<=h+20);
+  const visible=state.units.filter(u=>!u.dead && u.hp>0 && X(u.x)>=-20 && X(u.x)<=w+20 && Y(u.y)>=-20 && Y(u.y)<=h+20);
   for(const u of visible.sort((a,b)=>a.y-b.y)){
     if(u.id===0) rectangle(c,'#ffdf8c',X(u.x)-s*.4,Y(u.y)+s*.38,s*.8,2);
     if(u.immune>0) c.globalAlpha=.72;

@@ -176,7 +176,9 @@ try {
       const data=${saved};
       const state=data.progress;
       const [blue,red]=state.units;
-      state.units=[blue,red];
+      const survivor=state.units[2];
+      if(survivor){survivor.hp=13;survivor.cooldown=3;}
+      state.units=survivor?[blue,red,survivor]:[blue,red];
       blue.x=104.5;red.x=105;blue.y=red.y=11;
       state.completed=[0,1,2];
       state.combatClock=0;
@@ -190,8 +192,11 @@ try {
   await loadFinalBattle('red');
   await check('document.querySelector("#panel h2")?.textContent.includes("クリア")');
   assert.equal(await evaluate(saved+'.clears.length'),1);
+  await check('document.querySelector(".battle-report").textContent.includes("味方生存1人")');
   await panelClick('次のステージ');
   assert.equal(await evaluate(saved+'.progress.stage'),2);
+  assert.equal(await evaluate(saved+'.progress.units.find(u=>u.id===2).hp'),13);
+  assert.equal(await evaluate(saved+'.progress.stats.initial'),11);
   await loadFinalBattle('blue');
   await check('document.querySelector("#panel h2")?.textContent==="ゲームオーバー"');
   await panelClick('ステージを再挑戦');
@@ -225,20 +230,13 @@ try {
   const largeSave=await evaluate(`(async () => {
     const {startStage}=await import('./js/game.js');
     const data=${saved};
-    data.progress=startStage(10,1);
+    data.progress=startStage(10,1,{soldiers:startStage(1,1).units.filter(u=>u.side==='blue'&&!u.king)});
     return JSON.stringify(data);
   })()`);
-  const androidTablet='Mozilla/5.0 (Linux; Android 14; Tablet) AppleWebKit/537.36 Chrome/130.0 Safari/537.36';
-  await call('Emulation.setUserAgentOverride',{userAgent:androidTablet,platform:'Linux armv8l'});
-  await viewport(920,620,true,2);
-  await loadFixture(largeSave);
-  assert.equal(await evaluate(saved+'?.progress.stage'),10);
-  await check('!document.querySelector("#resume").disabled');
-  await click('#resume');
-  await check('document.querySelector("#status").textContent.includes("300人")');
-  await call('Emulation.setCPUThrottlingRate',{rate:4});
-  const frameTimes=await evaluate(`new Promise(resolve=>{
-    const gaps=[];let last;
+  async function benchmarkLargeArmy(label) {
+    await call('Emulation.setCPUThrottlingRate',{rate:4});
+    const frameTimes=await evaluate(`new Promise(resolve=>{
+      const gaps=[];let last;
     function step(t){
       if(last!==undefined) gaps.push(t-last);
       last=t;
@@ -247,13 +245,27 @@ try {
     }
     requestAnimationFrame(step);
   })`);
-  const p95=frameTimes.sort((a,b)=>a-b)[Math.floor(frameTimes.length*.95)];
-  assert.ok(p95<55,`300-enemy tablet frame p95 ${p95.toFixed(1)} ms`);
-  console.log(`300-enemy Chromium tablet emulation, 4× CPU slowdown, p95 frame interval ${p95.toFixed(1)} ms`);
-  await call('Emulation.setCPUThrottlingRate',{rate:1});
+    const p95=frameTimes.sort((a,b)=>a-b)[Math.floor(frameTimes.length*.95)];
+    assert.ok(p95<55,`110 allies + 300 enemies, ${label} frame p95 ${p95.toFixed(1)} ms`);
+    console.log(`110 allies + 300 enemies, ${label} Chromium, 4× CPU slowdown, p95 frame interval ${p95.toFixed(1)} ms`);
+    await call('Emulation.setCPUThrottlingRate',{rate:1});
+  }
+  await loadFixture(largeSave);
+  await click('#resume');
+  await benchmarkLargeArmy('desktop');
+  const androidTablet='Mozilla/5.0 (Linux; Android 14; Tablet) AppleWebKit/537.36 Chrome/130.0 Safari/537.36';
+  await call('Emulation.setUserAgentOverride',{userAgent:androidTablet,platform:'Linux armv8l'});
+  await viewport(920,620,true,2);
+  await loadFixture(largeSave);
+  assert.equal(await evaluate(saved+'?.progress.stage'),10);
+  await check('!document.querySelector("#resume").disabled');
+  await click('#resume');
+  await check('document.querySelector("#status").textContent.includes("300人")');
+  await check('document.querySelector("#status").textContent.includes("110人")');
+  await benchmarkLargeArmy('mobile');
   await until(()=>evaluate(saved+`?.progress.units.some(u=>u.side==='red' && !u.king && u.lastMelee>0)`),10000);
   assert.equal(await evaluate(saved+'.progress.units[0].x'),5);
-  assert.equal(await evaluate('chiryakuEnemyDebug().soldiers.filter(u=>u.id>=12 && u.id<312).length'),300);
+  assert.equal(await evaluate('chiryakuEnemyDebug().soldiers.length'),300);
   assert.ok(await evaluate('chiryakuEnemyDebug().soldiers.some(u=>u.distance>0 && u.attacks>0 && u.lastAttackTarget!==null)'));
   console.log('Stage 10 enemy patrol initiated combat without player input');
 
@@ -282,6 +294,11 @@ try {
     await call('Emulation.setUserAgentOverride',{userAgent:ua,platform});
     await viewport(width,height,true,dpr);
     await call('Emulation.setSafeAreaInsetsOverride',{insets:{left:safe,right:safe,bottom:10,top:0}});
+    if(name==='iPhone 13 mini'){
+      await loadFixture(largeSave);
+      await click('#resume');
+      await benchmarkLargeArmy('iPhone 13 mini emulation');
+    }
     await loadFixture(fixtures.motion);
     await click('#resume');
     await check(`!(${hiddenStick}) && !document.querySelector("#play").hidden`);
@@ -380,15 +397,24 @@ try {
   })()`);
   await loadFixture(contactFixture);
   await click('#resume');
-  assert.equal(await evaluate(saved+`.progress.units.find(u=>u.side==='red'&&!u.king).maxHp`),38.4);
-  await check(saved+`.progress.units.find(u=>u.id===2).side==='red'`);
+  await check(saved+`.progress.units.find(u=>u.id===2).dead===true`);
   assert.ok(await evaluate(saved+'.progress.units[0].hp>0'));
-  assert.equal(await evaluate('chiryakuEnemyDebug().soldiers.find(u=>u.id===2).pursuing'),true);
   await call('Page.reload');
   await check('document.querySelector("#hero")?.width===544');
   await click('#resume');
-  assert.equal(await evaluate('chiryakuEnemyDebug().soldiers.find(u=>u.id===2).pursuing'),true);
-  console.log('Stage 1 contact defeated a wounded allied soldier who defected while the king remained alive');
+  assert.equal(await evaluate(saved+'.progress.units.find(u=>u.id===2).dead'),true);
+  assert.equal(await evaluate(saved+'.progress.stats.initial'),100);
+  console.log('Stage 1 allied death was permanent across reload while the king remained alive');
+
+  const lastStage=JSON.parse(largeSave);
+  lastStage.progress.result='clear';
+  lastStage.progress.units[1].hp=0;
+  lastStage.progress.units[1].dead=true;
+  lastStage.progress.reports=[{stage:1,defeated:2,deaths:1,recruits:1,answered:9,correct:7}];
+  await loadFixture(JSON.stringify(lastStage));
+  await click('#resume');
+  await check('document.querySelector("#panel").textContent.includes("累計戦績")');
+  await check('document.querySelector("#panel").textContent.includes("記録 2ステージ")');
 
   assert.deepEqual(errors,[]);
   console.log('Chromium checks passed: subpath, keyboard, touch, pursuit, quiz, reload, restart, independent resets, clear and game-over, checkpoint battle, runtime errors');
