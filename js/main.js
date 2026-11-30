@@ -1,3 +1,4 @@
+import {enableEnemyActivity,enemyActivitySnapshot} from './enemy-activity.js';
 import {makeMap,startStage,tick,answer,advance,army,attackOf,defenseOf,tickCheckpoint} from './game.js';
 import {facilities,rules} from './config.js';
 import {kinds,categories,newQuestionHistory} from './questions.js';
@@ -9,6 +10,10 @@ const pane=$('panel'), lesson=$('lesson'), rotate=$('rotate-device'), joystick=$
 const restored=load();
 const data=restored.data;
 let state=data.progress, map, playing=false, shownResult=false, noticeTimer;
+const debuggingEnemies=new URLSearchParams(location.search).get('debug-enemies')==='1';
+if (debuggingEnemies) {
+  window.chiryakuEnemyDebug=()=>enemyActivitySnapshot(state);
+}
 const keys=new Set();
 const stick={id:null,x:0,y:0};
 const portrait=matchMedia('(orientation: portrait)');
@@ -134,6 +139,7 @@ function showTitle() {
 }
 function run(next) {
   state=next;
+  if (debuggingEnemies) enableEnemyActivity(state);
   map=makeMap(state.stage);
   playing=true;
   shownResult=false;

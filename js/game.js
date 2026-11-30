@@ -1,3 +1,4 @@
+import { recordEnemyAttack, trackEnemy } from './enemy-activity.js';
 import { moveEnemies, markEnemyPursuit } from './enemy-ai.js';
 import { rules, rankStats } from './config.js';
 import { generateQuestion, newQuestionHistory, queueReview } from './questions.js';
@@ -27,7 +28,79 @@ export function makeMap(stage) {
     const noise = ((x*199+y*71+stage*57) ^ (x*y*43)) % 100;
     return noise < 17 ? 'forest' : noise < 23 ? 'rock' : 'grass';
   }));
-  return {sites,terrain,castle:{x:105,y:center}};
+  const spawns=enemySpawns(terrain,sites,stage);
+  connectSpawnRoutes(terrain,sites,spawns);
+  return {sites,terrain,castle:{x:105,y:center},spawns};
+}
+
+function enemySpawns(terrain,sites,stage) {
+  const enemies=Math.min(rules.limits.red,rules.enemyInitial+(stage-1)*rules.enemyGrowth);
+  const zones=[[],[],[],[]];
+  for (let x=13;x<=104;x++) for (let y=2;y<height-2;y++) {
+    if (terrain[y][x]==='rock' || terrain[y][x]==='forest') continue;
+    const zone=sites.filter(site=>site.x<x).length;
+    // Distribute among unique, traversable cells. The center road stays navigable.
+    if (Math.abs(y-center)>=4 && Math.abs(y-center)<=8) zones[zone].push({x,y});
+  }
+  for (const cells of zones) {
+    const order=({x,y})=>((x*73856093)^(y*19349663)^(stage*83492791))>>>0;
+    cells.sort((a,b)=>order(a)-order(b));
+  }
+  return Array.from({length:enemies},(_,i)=>{
+    const zone=i%4, slot=Math.floor(i/4);
+    const cells=zones[zone];
+    return cells[Math.floor(slot*cells.length/Math.ceil(enemies/4))];
+  });
+}
+
+function connectSpawnRoutes(terrain,sites,spawns) {
+  const cell=(x,y)=>x+y*width;
+  const point=id=>[id%width,Math.floor(id/width)];
+  const directions=[1,-1,width,-width];
+  const gates=new Set(sites.map(site=>site.x));
+  const bounds=id=>{
+    const [x,y]=point(id);
+    return x>0 && x<width-1 && y>0 && y<height-1;
+  };
+  const open=id=>{
+    const [x,y]=point(id);
+    return terrain[y][x]==='road' || terrain[y][x]==='grass';
+  };
+  const connected=new Set([cell(5,center)]);
+  function flood(start) {
+    const queue=[start];
+    for(let i=0;i<queue.length;i++){
+      for(const offset of directions){
+        const next=queue[i]+offset;
+        if(bounds(next) && !connected.has(next) && open(next)){
+          connected.add(next);queue.push(next);
+        }
+      }
+    }
+  }
+  flood(cell(5,center));
+  for(const {x,y} of spawns){
+    const start=cell(x,y);
+    if(connected.has(start)) continue;
+    const back=new Map([[start,null]]),queue=[start];
+    for(let i=0;i<queue.length;i++){
+      const here=queue[i];
+      if(connected.has(here)){
+        for(let id=back.get(here);id!==null;id=back.get(id)){
+          const [x,y]=point(id);
+          if(!open(id)) terrain[y][x]='grass';
+        }
+        flood(here);
+        break;
+      }
+      for(const offset of directions){
+        const next=here+offset;
+        if(bounds(next) && !gates.has(point(next)[0]) && !back.has(next)){
+          back.set(next,here);queue.push(next);
+        }
+      }
+    }
+  }
 }
 
 const soldierHp = (base,side) => side==='red' ? base*rules.enemyHpMultiplier : base;
@@ -54,21 +127,7 @@ export function startStage(stage, level, carry={}) {
     }
     units.push(soldier);
   }
-  const enemies = Math.min(rules.limits.red, rules.enemyInitial+(stage-1)*rules.enemyGrowth);
-  const zones=[[],[],[],[]];
-  for (let x=13;x<=104;x++) for (let y=2;y<height-2;y++) {
-    if (map.terrain[y][x]==='rock' || map.terrain[y][x]==='forest') continue;
-    const zone=map.sites.filter(site=>site.x<x).length;
-    // Distribute among unique, traversable cells. The center road stays navigable.
-    if (Math.abs(y-center)>=4 && Math.abs(y-center)<=8) zones[zone].push({x,y});
-  }
-  for (const cells of zones) {
-    const order=({x,y})=>((x*73856093)^(y*19349663)^(stage*83492791))>>>0;
-    cells.sort((a,b)=>order(a)-order(b));
-  }
-  for (let i=0; i<enemies; i++) {
-    const zone=i%4, slot=Math.floor(i/4);
-    const cells=zones[zone], {x,y}=cells[Math.floor(slot*cells.length/Math.ceil(enemies/4))];
+  for (const [i,{x,y}] of map.spawns.entries()) {
     const rank=Math.min(2, Math.floor((stage-1+(i%7))/7));
     const unit=makeUnit(units.length,'red',x,y,rank);
     unit.homeX=x;unit.homeY=y;
@@ -178,7 +237,13 @@ function turn(state,u,side) {
   }
   u.side=side;
   delete u.pursuingKing;
-  if(side==='red'){u.homeX=u.x;u.homeY=u.y;}
+  delete u.lastMelee;
+  delete u.lastKingHit;
+  if(side==='red'){
+    u.homeX=u.x;u.homeY=u.y;
+    u.pursuingKing=true;
+    trackEnemy(state,u);
+  }
   u.maxHp=soldierHp(rankStats(u.rank).hp,side);
   u.hp=Math.max(1,Math.round(u.maxHp*rules.turnHealth));
   u.immune=rules.immunity;
@@ -195,6 +260,7 @@ export function strike(state,attacker,defender,random=Math.random) {
   if (isAttackOnAlliedKing(attacker,defender)) {
     if (state.clock<(defender.guardUntil ?? 0)) return;
     defender.guardUntil=state.clock+rules.kingHitInterval;
+    attacker.lastKingHit=state.clock;
   }
   attacker.lastMelee=defender.lastMelee=state.clock;
   combatHit(state,attacker,defender,damageOf(state,attacker,defender,random()),random);
@@ -206,6 +272,7 @@ function damageOf(state,attacker,defender,roll=0) {
 }
 
 function combatHit(state,attacker,defender,damage,random) {
+  recordEnemyAttack(state,attacker,defender);
   attacker.cooldown=.68;
   effect(state,attacker,'⚔','#fff2cf');
   defender.hp=Math.max(0,defender.hp-damage);
@@ -348,6 +415,22 @@ export function advance(state,now) {
   return true;
 }
 
+const meleeReachSquared=1.02**2;
+
+function findMeleeTarget(map,state,attacker,candidates) {
+  let selected=null, best=Infinity;
+  for(const enemy of candidates){
+    if(enemy.hp<=0 || enemy.immune || enemy.side===attacker.side) continue;
+    const gap=(attacker.x-enemy.x)**2+(attacker.y-enemy.y)**2;
+    const priority=gap+(attacker.side==='red' && !attacker.king && enemy.king ? meleeReachSquared : 0);
+    if(gap<meleeReachSquared && priority<best &&
+      passable(map,state,(attacker.x+enemy.x)/2,(attacker.y+enemy.y)/2)){
+      best=priority;selected=enemy;
+    }
+  }
+  return selected;
+}
+
 export function tick(map,state,input,dt,now=Date.now()) {
   if (state.event || state.result) return;
   state.clock+=dt;
@@ -381,25 +464,30 @@ export function tick(map,state,input,dt,now=Date.now()) {
         targets[index].get(key).push(u);
       }
     }
+    const kingCandidates=[];
     for (const [index,team] of teams.entries()) {
       for (const u of team) {
         if (u.hp<=0 || u.cooldown || u.immune || u.side!==(index===0?'blue':'red')) continue;
         const cx=Math.floor(u.x/2), cy=Math.floor(u.y/2);
-        let closest=null, best=Infinity;
+        const nearby=[];
         for (let y=cy-1;y<=cy+1;y++) for (let x=cx-1;x<=cx+1;x++) {
-          for (const enemy of targets[1-index].get(x+100*y) ?? []) {
-            const gap=(u.x-enemy.x)**2+(u.y-enemy.y)**2;
-            // Give infantry in melee reach priority over the allied king.
-            const priority=gap+(index===1 && !u.king && enemy.king ? 1.02**2 : 0);
-            if (gap<1.02**2 && priority<best && enemy.hp>0 && !enemy.immune && enemy.side!==u.side &&
-                passable(map,state,(u.x+enemy.x)/2,(u.y+enemy.y)/2)) {
-              best=priority; closest=enemy;
-            }
-          }
+          const bucket=targets[1-index].get(x+100*y);
+          if(bucket) nearby.push(...bucket);
         }
-        if (closest) strike(state,u,closest);
+        const closest=findMeleeTarget(map,state,u,nearby);
+        if (index===1 && closest===king) kingCandidates.push(u);
+        else if (closest) strike(state,u,closest);
         if (state.result) return;
       }
+    }
+    if (kingCandidates.length && state.clock>=(king.guardUntil ?? 0)){
+      // Preserve the king's hit interval while letting waiting attackers take turns.
+      let next=kingCandidates[0];
+      for(const u of kingCandidates){
+        if((u.lastKingHit ?? -Infinity)<(next.lastKingHit ?? -Infinity)) next=u;
+      }
+      strike(state,next,king);
+      if(state.result) return;
     }
     state.units=state.units.filter(u=>u.king || u.hp>0);
   }
@@ -412,7 +500,10 @@ export function tick(map,state,input,dt,now=Date.now()) {
       y:clamp(king.y+(row-3)*.55,1,height-2)};
     steer(map,state,u,target,8.3,dt);
   });
-  moveEnemies(map,state,red,blue,dt,(u,dx,dy)=>move(map,state,u,dx,dy));
+  const recruits=blue.filter(u=>u.side==='red' && u.hp>0);
+  moveEnemies(map,state,recruits.length?[...red,...recruits]:red,blue,dt,
+    (u,dx,dy)=>move(map,state,u,dx,dy),
+    u=>findMeleeTarget(map,state,u,teams[0]));
   if (state.completed.length===3 && distance(enemyKing,king)<5) steer(map,state,enemyKing,king,2.6,dt);
   state.effects=state.effects.filter(item=>item.until>state.clock);
 }

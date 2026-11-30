@@ -103,7 +103,7 @@ try {
   await viewport(1280,800,false);
   // A touchscreen PC retains the desktop layout and its keyboard.
   await call('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:5});
-  await call('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+prefix});
+  await call('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+prefix+'?debug-enemies=1'});
   await check('document.querySelector("#hero")?.width===544');
   await click('#new');
   await check('!document.querySelector("#play").hidden');
@@ -253,6 +253,8 @@ try {
   await call('Emulation.setCPUThrottlingRate',{rate:1});
   await until(()=>evaluate(saved+`?.progress.units.some(u=>u.side==='red' && !u.king && u.lastMelee>0)`),10000);
   assert.equal(await evaluate(saved+'.progress.units[0].x'),5);
+  assert.equal(await evaluate('chiryakuEnemyDebug().soldiers.filter(u=>u.id>=12 && u.id<312).length'),300);
+  assert.ok(await evaluate('chiryakuEnemyDebug().soldiers.some(u=>u.distance>0 && u.attacks>0 && u.lastAttackTarget!==null)'));
   console.log('Stage 10 enemy patrol initiated combat without player input');
 
   const fixtures=await evaluate(`(async () => {
@@ -381,6 +383,11 @@ try {
   assert.equal(await evaluate(saved+`.progress.units.find(u=>u.side==='red'&&!u.king).maxHp`),38.4);
   await check(saved+`.progress.units.find(u=>u.id===2).side==='red'`);
   assert.ok(await evaluate(saved+'.progress.units[0].hp>0'));
+  assert.equal(await evaluate('chiryakuEnemyDebug().soldiers.find(u=>u.id===2).pursuing'),true);
+  await call('Page.reload');
+  await check('document.querySelector("#hero")?.width===544');
+  await click('#resume');
+  assert.equal(await evaluate('chiryakuEnemyDebug().soldiers.find(u=>u.id===2).pursuing'),true);
   console.log('Stage 1 contact defeated a wounded allied soldier who defected while the king remained alive');
 
   assert.deepEqual(errors,[]);
