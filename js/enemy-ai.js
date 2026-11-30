@@ -108,11 +108,26 @@ function addRecruits(plan,map,enemies) {
   }
 }
 
+// Advancing past a soldier commits that individual to pursuit, even across a wall.
+export function markEnemyPursuit(state,king,previousX) {
+  const range=3.1+state.stage*.18;
+  for (const unit of state.units) {
+    if (unit.king || unit.side!=='red' || unit.hp<=0 || unit.pursuingKing) continue;
+    const passed=previousX<=unit.x && unit.x<king.x;
+    if (passed || gap(unit,king)<=range**2) unit.pursuingKing=true;
+  }
+}
+
 function selectOrders(plan,map,state,enemies,allies,king) {
   addRecruits(plan,map,enemies);
   const nav=plan.nav;
   const patrol=plan.groups.map(group=>{
-    const center=average(group.units);
+    const patrolUnits=group.units.filter(u=>!u.pursuingKing);
+    if (!patrolUnits.length) {
+      group.target=null;
+      return null;
+    }
+    const center=average(patrolUnits);
     const target=nearest(allies,center,3.6+state.stage*.16,u=>u.id!==0)
       ?? nearest(allies,center,3.1+state.stage*.18);
     const active=allies.find(u=>u.id===group.targetId);
@@ -120,7 +135,7 @@ function selectOrders(plan,map,state,enemies,allies,king) {
       if (!u || u.hp<=0 || u.side!=='blue' || u.immune>0) return false;
       // Closed learning gates divide the map. Once opened, pursuit may cross them.
       const goal=nav.cell(u.x,u.y);
-      return !!nav.open[goal] && nav.field(goal)[nav.cell(group.units[0].x,group.units[0].y)]>=0;
+      return !!nav.open[goal] && nav.field(goal)[nav.cell(patrolUnits[0].x,patrolUnits[0].y)]>=0;
     };
     const closeToPost=u=>gap(u,map.castle)<2.4**2;
     if (group.guard) {
@@ -133,14 +148,18 @@ function selectOrders(plan,map,state,enemies,allies,king) {
     const detected=(reachable(target) && gap(target,group.anchor)<15**2) ? target : remembered ? active : null;
     return {group,center,reachable,detected};
   }).filter(Boolean);
-  const battles=patrol.filter(item=>item.detected && item.group.units.some(u=>
-    state.clock-(u.lastMelee ?? -Infinity)<1.15 && gap(u,item.detected)<3.5**2));
+  const battles=[];
+  for (const group of plan.groups) {
+    const engaged=group.units.find(u=>state.clock-(u.lastMelee ?? -Infinity)<1.15);
+    const target=engaged && nearest(allies,engaged,3.5);
+    if (target) battles.push({group,center:engaged,detected:target});
+  }
   const waiting=state.clock-plan.lastMoved>3.2;
   const maxGroups=state.stage<5 && !battles.length ? 1 : 2;
   const candidates=[];
   for(const item of patrol){
     const {group,center,reachable,detected}=item;
-    const supporter=battles.find(b=>b!==item && gap(center,b.center)<(6+state.stage*.32)**2 &&
+    const supporter=battles.find(b=>b.group!==group && gap(center,b.center)<(6+state.stage*.32)**2 &&
       gap(group.anchor,b.detected)<15**2 && reachable(b.detected));
     const sortie=waiting && gap(center,king)<(19+state.stage*.5)**2 && gap(group.anchor,king)<22**2 && reachable(king);
     // Send independent groups toward different nearby soldiers when possible.
@@ -191,16 +210,23 @@ export function moveEnemies(map,state,enemies,blue,dt,move) {
     occupied.get(key).push(u);
   }
   for(const [index,group] of plan.groups.entries()){
-    const target=group.target;
-    const chasing=target?.hp>0 && target.side==='blue';
     for(const [slot,u] of group.units.entries()){
       if (u.side!=='red'||u.hp<=0||u.immune) continue;
+      // A soldier in melee reach can intercept a pursuer, without clearing its order.
+      if (u.pursuingKing && blue.some(ally=>{
+        if (ally.side!=='blue' || ally.hp<=0 || ally.immune>0 || gap(u,ally)>.9**2) return false;
+        if (!nav.open[nav.cell((u.x+ally.x)/2,(u.y+ally.y)/2)]) return false;
+        return (ally.x-u.x)*(king.x-u.x)+(ally.y-u.y)*(king.y-u.y)>0;
+      })) continue;
+      const target=u.pursuingKing ? king : group.target;
+      const chasing=target?.hp>0 && target.side==='blue';
       let x,y;
       if(chasing){
         const side=Math.sign(group.anchor.y-target.y)||((index%2)*2-1);
-        const angle=slot*2.399+index*.7;
-        x=target.x+Math.cos(angle)*.67;
-        y=target.y+Math.sin(angle)*.52+side*.27;
+        const angle=u.pursuingKing ? u.id*2.399 : slot*2.399+index*.7;
+        const radius=u.pursuingKing ? .55+(u.id%7)*.09 : .67;
+        x=target.x+Math.cos(angle)*radius;
+        y=target.y+Math.sin(angle)*radius*.78+side*.24;
         if(!nav.open[nav.cell(x,y)])({x,y}=target);
       }else{
         const anchor=group.guard
@@ -224,7 +250,7 @@ export function moveEnemies(map,state,enemies,blue,dt,move) {
       }
       const length=Math.hypot(dx,dy);
       if(length>.045){
-        const speed=chasing?3.55+state.stage*.055:1.22;
+        const speed=u.pursuingKing?2.8+state.stage*.045:chasing?3.55+state.stage*.055:1.22;
         const scale=Math.min(1,speed*dt/length);
         const oldX=u.x,oldY=u.y;
         move(u,dx*scale,dy*scale);

@@ -333,7 +333,7 @@ try {
     await touch('touchMove',{x:center.x+box.width*.38,y:center.y});
     await check(activeStick);
     await viewport(height,width,true,dpr);
-    await check('document.querySelector("#rotate-device").open && !('+activeStick+')');
+    await check('!document.querySelector("#rotate-device").hidden && !('+activeStick+')');
     await touch('touchEnd');
     await flushSave();
     const pausedClock=await evaluate(saved+'.progress.clock');
@@ -341,7 +341,7 @@ try {
     await flushSave();
     assert.equal(await evaluate(saved+'.progress.clock'),pausedClock,name+' portrait pause');
     await viewport(width,height,true,dpr);
-    await check('!document.querySelector("#rotate-device").open');
+    await check('document.querySelector("#rotate-device").hidden');
     await delay(180);
     await flushSave();
     assert.ok(await evaluate(saved+'.progress.clock')>pausedClock,name+' landscape resume');
@@ -354,9 +354,9 @@ try {
         b.getBoundingClientRect().right<=innerWidth-${safe}) &&
       document.querySelector('#lesson').scrollWidth===document.querySelector('#lesson').clientWidth`),true,name+' readable lesson');
     await viewport(height,width,true,dpr);
-    await check('document.querySelector("#rotate-device").open && document.querySelector("#lesson").open');
+    await check('!document.querySelector("#rotate-device").hidden && document.querySelector("#lesson").open');
     await viewport(width,height,true,dpr);
-    await check('!document.querySelector("#rotate-device").open && document.querySelector("#lesson").open');
+    await check('document.querySelector("#rotate-device").hidden && document.querySelector("#lesson").open');
     for(let i=0;i<3;i++){
       await click('.options button:first-child');
       await click('#lesson .actions button');

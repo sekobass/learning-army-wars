@@ -16,8 +16,9 @@ const {userAgent,platform,maxTouchPoints}=navigator;
 const mobile=navigator.userAgentData?.mobile || /Android|iPhone|iPad|iPod/i.test(userAgent) ||
   (platform==='MacIntel' && maxTouchPoints>1);
 document.documentElement.classList.toggle('mobile',mobile);
-const orientationPaused=()=>mobile && portrait.matches;
-
+const needsLandscape=()=>mobile && portrait.matches;
+const orientationPaused=()=>playing && needsLandscape();
+let pendingStart=null, wasPaused=false, rotationFrame=0;
 function stopStick() {
   const id=stick.id;
   stick.id=null;stick.x=0;stick.y=0;
@@ -30,16 +31,50 @@ function stopInput() {
   keys.clear();stopStick();
 }
 function syncOrientation() {
-  stopInput();
-  if (orientationPaused() && !rotate.open) {
-    rotate.showModal();
-    if (playing) persist();
-  } else if (!orientationPaused() && rotate.open) {
-    rotate.close();
+  const paused=orientationPaused();
+  const hint=$('start-rotation-hint');
+  rotate.hidden=!paused;
+  hint.hidden=playing || !pendingStart || !needsLandscape();
+  document.documentElement.classList.toggle('rotation-paused',paused);
+  if (paused!==wasPaused) {
+    wasPaused=paused;
+    stopInput();
+    if (paused) persist();
+  }
+  if (pendingStart && !needsLandscape() && !pane.open) {
+    const start=pendingStart;
+    pendingStart=null;
+    start();
   }
 }
-portrait.addEventListener('change',syncOrientation);
-rotate.addEventListener('cancel',event=>event.preventDefault());
+function scheduleOrientation() {
+  if (rotationFrame) return;
+  rotationFrame=requestAnimationFrame(()=>{
+    rotationFrame=0;
+    syncOrientation();
+  });
+}
+if (mobile) {
+  if (portrait.addEventListener) portrait.addEventListener('change',scheduleOrientation);
+  else portrait.addListener(scheduleOrientation);
+  for (const type of ['resize','orientationchange','pageshow']) {
+    window.addEventListener(type,scheduleOrientation);
+  }
+  window.visualViewport?.addEventListener('resize',scheduleOrientation);
+  pane.addEventListener('close',scheduleOrientation);
+}
+
+function requestStart(start) {
+  if (!needsLandscape()) {
+    pendingStart=null;
+    $('start-rotation-hint').hidden=true;
+    start();
+  } else {
+    pendingStart=start;
+    syncOrientation();
+    $('start-rotation-hint').scrollIntoView({block:'nearest'});
+  }
+}
 
 function notify(message) {
   $('notice').textContent=message;
@@ -95,7 +130,7 @@ function showTitle() {
   $('home').hidden=false;
   if (lesson.open) lesson.close();
   if (pane.open) close();
-  persist(); syncMenu();
+  persist(); syncMenu(); syncOrientation();
 }
 function run(next) {
   state=next;
@@ -106,7 +141,7 @@ function run(next) {
   $('play').hidden=false;
   if (pane.open) close();
   stopInput();
-  syncMenu(); persist(); hud();
+  syncMenu(); persist(); hud(); syncOrientation();
   if (state.event) renderLesson();
   if (state.result) resultPanel();
 }
@@ -305,8 +340,11 @@ function hud() {
   $('site-label').textContent=label;
 }
 
-$('new').onclick=()=>state?confirmAction('はじめから','保存中のゲームを最初からやり直します。学習記録は残ります。',()=>begin()):begin();
-$('resume').onclick=()=>{if(state)run(state);};
+$('new').onclick=()=>requestStart(()=>{
+  if (state) confirmAction('はじめから','保存中のゲームを最初からやり直します。学習記録は残ります。',()=>requestStart(()=>begin()));
+  else begin();
+});
+$('resume').onclick=()=>{if(state) requestStart(()=>run(state));};
 $('level-top').onclick=levels;
 $('level-home').onclick=levels;
 $('help').onclick=help;

@@ -23,6 +23,7 @@
       <p class="subtitle">ことばを読み解き、王国を導け。</p>
     </div>
     <nav class="home-menu" aria-label="タイトルメニュー">
+      <p id="start-rotation-hint" role="status" hidden>端末を横向きにしてください</p>
       <button id="new" class="gold"><span aria-hidden="true">▶</span> はじめから</button>
       <button id="resume"><span aria-hidden="true">↪</span> つづきから</button>
       <div class="small-menu">
@@ -47,9 +48,7 @@
 </main>
 <dialog id="panel"><div id="panel-content"></div></dialog>
 <dialog id="lesson" aria-labelledby="lesson-title"><div id="lesson-content"></div></dialog>
-<dialog id="rotate-device" aria-labelledby="rotate-message">
-  <p id="rotate-message" tabindex="-1" autofocus>端末を横向きにしてください</p>
-</dialog>
+<div id="rotate-device" role="status" hidden><p>端末を横向きにしてください</p></div>
 <p id="notice" role="status" hidden></p>
 </body>
 </html>
