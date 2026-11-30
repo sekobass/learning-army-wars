@@ -1,6 +1,6 @@
 import {makeMap,startStage,tick,answer,advance,army,attackOf,defenseOf,tickCheckpoint} from './game.js';
 import {facilities,rules} from './config.js';
-import {kinds} from './questions.js';
+import {kinds,categories,newQuestionHistory} from './questions.js';
 import {drawHero,drawBattle,drawCheckpoint} from './draw.js';
 import {load,save,summary,csv} from './storage.js';
 
@@ -19,7 +19,7 @@ function notify(message) {
 }
 function persist() {
   data.progress=state;
-  if (state) data.retries=state.retries;
+  if (state) data.questionHistory=state.questionHistory;
   if (!save(data)) notify('保存できませんでした。ブラウザーの保存設定を確認してください。');
 }
 if (restored.error) notify('保存データを読み込めませんでした。');
@@ -77,14 +77,13 @@ function run(next) {
   $('play').hidden=false;
   if (pane.open) close();
   keys.clear(); pointers.clear();
-  syncMenu(); persist();
+  syncMenu(); persist(); hud();
   if (state.event) renderLesson();
   if (state.result) resultPanel();
 }
 function begin(stage=1,carry={}) {
   const next=startStage(stage,data.level,carry);
-  next.retries=data.retries;
-  next.previous=state?.previous ?? null;
+  next.questionHistory=data.questionHistory;
   run(next);
 }
 function restartStage() {
@@ -113,8 +112,8 @@ function help() {
 }
 function resetHistory() {
   confirmAction('学習記録を消去','すべての回答とステージクリアの履歴を消去します。',()=>{
-    data.answers=[];data.clears=[];data.retries={};
-    if (state) state.retries=data.retries;
+    data.answers=[];data.clears=[];data.questionHistory=newQuestionHistory();
+    if (state) state.questionHistory=data.questionHistory;
     persist();history();
   });
 }
@@ -147,11 +146,14 @@ function history() {
   }
   const head=create('thead');head.append(labels);table.append(head);
   const body=create('tbody');table.append(body);
-  kinds.forEach((kind,i)=>{
+  const reportKinds=[...new Set([...categories,...data.answers.map(x=>x.kind)])];
+  for (let i=0; i<Math.max(kinds.length,reportKinds.length); i++) {
+    const kind=reportKinds[i];
     const row=create('tr');
-    for (const value of ['LV'+(i+1),score(data.answers.filter(x=>x.level===i+1)),kind,score(data.answers.filter(x=>x.kind===kind))]) row.append(create('td',value));
+    for (const value of [i<kinds.length?'LV'+(i+1):'',i<kinds.length?score(data.answers.filter(x=>x.level===i+1)):'',
+      kind ?? '',kind?score(data.answers.filter(x=>x.kind===kind)):'']) row.append(create('td',value));
     body.append(row);
-  });
+  }
   const records=create('div','','records');
   const clearlist=create('ul');
   [...data.clears].reverse().forEach(row=>clearlist.append(create('li',`ステージ ${row.stage} ／ LV${row.level} ／ ${new Date(row.date).toLocaleString('ja-JP')}`)));
@@ -303,7 +305,7 @@ function input() {
 
 drawHero($('hero'));
 syncMenu();
-let previous=performance.now(), accumulated=0, saved=previous;
+let previous=performance.now(), accumulated=0, saved=previous, updatedHud=0;
 const timestep=1/30;
 function frame(time) {
   const dt=Math.min(.09,(time-previous)/1000);
@@ -332,7 +334,8 @@ function frame(time) {
     }
     if(state.result && !shownResult) resultPanel();
     if(!state.event) {
-      hud();drawBattle($('battle'),$('minimap'),map,state);
+      if(time-updatedHud>=100){hud();updatedHud=time;}
+      drawBattle($('battle'),$('minimap'),map,state);
     }
     if(time-saved>1500 && (!state.event || state.event.answer?.battle) && !pane.open){
       persist();saved=time;

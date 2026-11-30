@@ -100,8 +100,8 @@ export function drawBattle(canvas,minimap,map,state) {
     c.fillStyle='#29362e';c.fillText(opened?'✓':info.icon,X(site.x),Y(site.y)+4);
   }
   tower(c,X(map.castle.x),Y(map.castle.y)-s*.8,s*2.8);
-  for(const u of [...state.units].sort((a,b)=>a.y-b.y)){
-    if(u.hp<=0 || X(u.x)<-20 || X(u.x)>w+20) continue;
+  const visible=state.units.filter(u=>u.hp>0 && X(u.x)>=-20 && X(u.x)<=w+20 && Y(u.y)>=-20 && Y(u.y)<=h+20);
+  for(const u of visible.sort((a,b)=>a.y-b.y)){
     if(u.id===0) rectangle(c,'#ffdf8c',X(u.x)-s*.4,Y(u.y)+s*.38,s*.8,2);
     if(u.immune>0) c.globalAlpha=.72;
     soldier(c,u,X(u.x),Y(u.y),s);

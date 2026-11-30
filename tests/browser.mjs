@@ -15,7 +15,7 @@ const server=createServer(async(req,res)=>{
   const pathname=new URL(req.url,'http://localhost').pathname;
   if(!pathname.startsWith(prefix)){res.writeHead(404).end();return;}
   const file=pathname.slice(prefix.length)||'index.html';
-  if(!/^(index\.html|style\.css|js\/[a-z]+\.js)$/.test(file)){res.writeHead(404).end();return;}
+  if(!/^(index\.html|style\.css|js\/[a-z-]+\.js)$/.test(file)){res.writeHead(404).end();return;}
   const contents=await readFile(join(checkout,file));
   res.setHeader('Content-Type',types[file.split('.').at(-1)]+'; charset=utf-8');
   res.end(contents);
@@ -40,7 +40,7 @@ function call(method,params={}){
   });
 }
 async function evaluate(expression){
-  const {result,exceptionDetails}=await call('Runtime.evaluate',{expression,returnByValue:true});
+  const {result,exceptionDetails}=await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});
   if(exceptionDetails) throw Error(exceptionDetails.text+': '+(exceptionDetails.exception?.description??expression));
   return result.value;
 }
@@ -102,6 +102,7 @@ try {
   const matching=await evaluate(`Array.from(document.querySelectorAll(".options button")).findIndex(x=>x.textContent===${JSON.stringify(correct)})+1`);
   await click('.options button:nth-child('+matching+')');
   await check('document.querySelector(".duel")?.textContent.includes("正解")');
+  const firstId=await evaluate(saved+'.answers[0].questionId');
   assert.equal(await evaluate(saved+'.answers.length'),1);
   await call('Page.reload');
   await check('document.querySelector("#hero")?.width===544');
@@ -110,6 +111,8 @@ try {
   assert.equal(await evaluate(saved+'.answers.length'),1);
   await check('!document.querySelector("#lesson .actions button").disabled');
   await click('#lesson .actions button');
+  assert.notEqual(await evaluate(saved+'.progress.event.question.id'),firstId);
+  assert.equal(await evaluate(saved+'.questionHistory.seen[1].includes('+JSON.stringify(firstId)+')'),true);
   const wrong=await evaluate('Array.from(document.querySelectorAll(".options button")).findIndex(x=>x.textContent!=='+saved+'.progress.event.question.correct)+1');
   await click('.options button:nth-child('+wrong+')');
   await check('document.querySelector(".duel")?.textContent.includes("不正解")');
@@ -145,6 +148,7 @@ try {
   await panelClick('進行データを消去');
   await panelClick('実行する');
   assert.equal(await evaluate(saved+'.progress'),null);
+  assert.equal(await evaluate(saved+'.questionHistory.seen[1].length'),3);
   assert.equal(await evaluate(saved+'.answers.length'),3);
   await click('#history');
   await check('document.querySelector("#panel").textContent.includes("累計 3問")');
@@ -204,8 +208,40 @@ try {
   assert.equal(await evaluate(saved+'.progress.event.answer.battle.phase'),'done');
   assert.equal(await evaluate(`(() => {
     const state=${saved}.progress;
-    return state.units.find(u=>u.id===state.event.answer.battle.red).side;
-  })()`),'blue');
+    const unit=state.units.find(u=>u.id===state.event.answer.battle.red);
+    return unit.side==='blue' || unit.hp===0;
+  })()`),true);
+  const largeSave=await evaluate(`(async () => {
+    const {startStage}=await import('./js/game.js');
+    const data=${saved};
+    data.progress=startStage(10,1);
+    return JSON.stringify(data);
+  })()`);
+  // Install the fixture on the new document, after the outgoing page has saved.
+  const {identifier}=await call('Page.addScriptToEvaluateOnNewDocument',{
+    source:`localStorage.setItem("chiryaku-wars-v1",${JSON.stringify(largeSave)})`
+  });
+  await call('Page.reload');
+  await check('document.querySelector("#hero")?.width===544 && '+saved+'?.progress.stage===10');
+  await call('Page.removeScriptToEvaluateOnNewDocument',{identifier});
+  await check('!document.querySelector("#resume").disabled');
+  await click('#resume');
+  await check('document.querySelector("#status").textContent.includes("300人")');
+  await call('Emulation.setCPUThrottlingRate',{rate:4});
+  const frameTimes=await evaluate(`new Promise(resolve=>{
+    const gaps=[];let last;
+    function step(t){
+      if(last!==undefined) gaps.push(t-last);
+      last=t;
+      if(gaps.length<45) requestAnimationFrame(step);
+      else resolve(gaps);
+    }
+    requestAnimationFrame(step);
+  })`);
+  const p95=frameTimes.sort((a,b)=>a-b)[Math.floor(frameTimes.length*.95)];
+  assert.ok(p95<55,`300-enemy tablet frame p95 ${p95.toFixed(1)} ms`);
+  console.log(`300-enemy Chromium tablet emulation, 4× CPU slowdown, p95 frame interval ${p95.toFixed(1)} ms`);
+  await call('Emulation.setCPUThrottlingRate',{rate:1});
   assert.deepEqual(errors,[]);
   console.log('Chromium checks passed: subpath, keyboard, touch, pursuit, quiz, reload, restart, independent resets, clear and game-over, checkpoint battle, runtime errors');
 } finally {

@@ -1,7 +1,9 @@
 export const rules = {
-  stages: 10, initialArmy: 10, limit: 100, enemyInitial: 15, enemyGrowth: 10, villageDefense: .10,
-  springHeal: .20, springHurt: .10, training: .05,
-  turnHealth: .48, immunity: 1.8,
+  stages: 10, initialArmy: 10, limits: {blue:50,red:400},
+  enemyInitial: 30, enemyGrowth: 30, enemyDefection: .10,
+  springHeal: .05, springHurt: .10, correctBoost: .01, wrongPenalty: .05,
+  minimumMultiplier: .70, maximumMultiplier: 1.05,
+  rankGrowth: .50, turnHealth: .48, immunity: 1.8,
   ranks: [
     { name: '新兵', xp: 0, hp: 32, attack: 8, defense: 2 },
     { name: '兵士', xp: 2, hp: 40, attack: 11, defense: 3 },
@@ -16,3 +18,9 @@ export const facilities = {
   training: { name: '訓練所', icon: '⚑', color: '#ffac77' },
   checkpoint: { name: '関所', icon: '▥', color: '#e0b7ff' }
 };
+
+export function rankStats(rank) {
+  const base=rules.ranks[0], current=rules.ranks[rank];
+  const scaled=stat=>base[stat]+(current[stat]-base[stat])*rules.rankGrowth;
+  return {hp:scaled('hp'),attack:scaled('attack'),defense:scaled('defense'),xp:current.xp};
+}

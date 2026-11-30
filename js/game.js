@@ -1,5 +1,5 @@
-import { rules } from './config.js';
-import { generateQuestion } from './questions.js';
+import { rules, rankStats } from './config.js';
+import { generateQuestion, newQuestionHistory, queueReview } from './questions.js';
 
 export const width = 112;
 export const height = 22;
@@ -30,18 +30,18 @@ export function makeMap(stage) {
 }
 
 export function makeUnit(id, side, x, y, rank=0, king=false, stage=1) {
-  const stats = rules.ranks[rank];
+  const stats = rankStats(rank);
   const bonus = king && side === 'red' ? stage : 0;
-  const maxHp = king ? (side === 'blue' ? 160 : 68+bonus*9) : stats.hp;
-  return {id,side,x,y,rank,king,hp:maxHp,maxHp,attack:king ? 18+bonus : stats.attack,
-    defense:king ? 6+Math.floor(bonus/2) : stats.defense, xp:stats.xp, cooldown:0, immune:0};
+  const maxHp = king ? (side === 'blue' ? 215 : 68+bonus*5) : stats.hp;
+  return {id,side,x,y,rank,king,hp:maxHp,maxHp,attack:king ? 18+Math.ceil(bonus*.65) : stats.attack,
+    defense:king ? 6+Math.floor(bonus/3) : stats.defense, xp:stats.xp, cooldown:0, immune:0};
 }
 
 export function startStage(stage, level, carry={}) {
   const map = makeMap(stage);
   const player = makeUnit(0,'blue',5,center,0,true);
   const units = [player, makeUnit(1,'red',map.castle.x,map.castle.y,0,true,stage)];
-  const count = Math.min(rules.limit, Math.max(rules.initialArmy,carry.army ?? 0));
+  const count = Math.min(rules.limits.blue, Math.max(rules.initialArmy,carry.army ?? 0));
   for (let i=0; i<count; i++) {
     const soldier = makeUnit(i+2,'blue',2+(i%4)*.65,center-3+(Math.floor(i/4)%10)*.63);
     if (carry.veterans?.[i]) {
@@ -51,15 +51,55 @@ export function startStage(stage, level, carry={}) {
     }
     units.push(soldier);
   }
-  const enemies = Math.min(rules.limit, rules.enemyInitial+(stage-1)*rules.enemyGrowth);
-  for (let i=0; i<enemies; i++) {
-    const zone = i%3;
-    const slot = Math.floor(i/3);
-    const rank = Math.min(3, Math.floor((stage-1+(i%5))/4));
-    units.push(makeUnit(units.length,'red',32+zone*27+(slot%7)*2,center-3+(slot%6)*1.2,rank));
+  const enemies = Math.min(rules.limits.red, rules.enemyInitial+(stage-1)*rules.enemyGrowth);
+  const zones=[[],[],[],[]];
+  for (let x=13;x<=104;x++) for (let y=2;y<height-2;y++) {
+    if (map.terrain[y][x]==='rock' || map.terrain[y][x]==='forest') continue;
+    const zone=map.sites.filter(site=>site.x<x).length;
+    // Distribute among unique, traversable cells. The center road stays navigable.
+    if (Math.abs(y-center)>=4 && Math.abs(y-center)<=8) zones[zone].push({x,y});
   }
-  return {stage,level,units,clock:0,completed:[],event:null,result:null,attackMultiplier:1,defenseMultiplier:1,
-    previous:null,retries:{},carry,combatClock:0,effects:[],nextId:units.length};
+  for (const cells of zones) {
+    const order=({x,y})=>((x*73856093)^(y*19349663)^(stage*83492791))>>>0;
+    cells.sort((a,b)=>order(a)-order(b));
+  }
+  for (let i=0; i<enemies; i++) {
+    const zone=i%4, slot=Math.floor(i/4);
+    const cells=zones[zone], {x,y}=cells[Math.floor(slot*cells.length/Math.ceil(enemies/4))];
+    const rank=Math.min(2, Math.floor((stage-1+(i%7))/7));
+    const unit=makeUnit(units.length,'red',x,y,rank);
+    unit.homeX=x;unit.homeY=y;
+    units.push(unit);
+  }
+  return {stage,level,units,balanceVersion:2,clock:0,completed:[],event:null,result:null,attackMultiplier:1,defenseMultiplier:1,
+    questionHistory:newQuestionHistory(),carry,combatClock:0,effects:[],nextId:units.length};
+}
+
+export function migrateProgress(state) {
+  if (!state || state.balanceVersion===2) return state;
+  for (const u of state.units) {
+    if (u.king) {
+      const fresh=makeUnit(u.id,u.side,u.x,u.y,0,true,state.stage);
+      u.hp=u.hp>0 ? Math.max(1,Math.round(u.hp*fresh.maxHp/u.maxHp)) : 0;
+      u.maxHp=fresh.maxHp;u.attack=fresh.attack;u.defense=fresh.defense;
+      continue;
+    }
+    const stats=rankStats(u.rank);
+    u.hp=u.hp>0 ? Math.max(1,Math.round(u.hp*stats.hp/u.maxHp)) : 0;
+    u.maxHp=stats.hp;u.attack=stats.attack;u.defense=stats.defense;
+    if (u.side==='red') {u.homeX ??= u.x;u.homeY ??= u.y;}
+  }
+  state.attackMultiplier=clamp(state.attackMultiplier ?? 1,rules.minimumMultiplier,rules.maximumMultiplier);
+  state.defenseMultiplier=clamp(state.defenseMultiplier ?? 1,rules.minimumMultiplier,rules.maximumMultiplier);
+  // Preserve any participants of an unfinished checkpoint battle during migration.
+  const battle=state.event?.answer?.battle;
+  const preferred=new Set([battle?.blue,battle?.red]);
+  const excess=new Set(army(state,'blue').sort((a,b)=>
+    Number(preferred.has(b.id))-Number(preferred.has(a.id)) || b.xp-a.xp || a.id-b.id
+  ).slice(rules.limits.blue).map(u=>u.id));
+  state.units=state.units.filter(u=>!excess.has(u.id));
+  state.balanceVersion=2;
+  return state;
 }
 
 export const army = (state,side) => state.units.filter(u => u.side === side && !u.king && u.hp>0);
@@ -110,7 +150,7 @@ function effect(state,u,label,color) {
 
 function promote(u) {
   while (rules.ranks[u.rank+1]?.xp <= u.xp) {
-    const stats=rules.ranks[++u.rank];
+    const stats=rankStats(++u.rank);
     u.hp+=stats.hp-u.maxHp;
     u.maxHp=stats.hp;
     u.attack=stats.attack;
@@ -119,12 +159,13 @@ function promote(u) {
 }
 
 function turn(state,u,side) {
-  if (army(state,side).length >= rules.limit) {
+  if (army(state,side).length >= rules.limits[side]) {
     // A defeated recruit waits off the battlefield if the winning army is full.
     u.hp=0;
     return false;
   }
   u.side=side;
+  if(side==='red'){u.homeX=u.x;u.homeY=u.y;}
   u.hp=Math.max(1,Math.round(u.maxHp*rules.turnHealth));
   u.immune=rules.immunity;
   u.cooldown=rules.immunity;
@@ -135,14 +176,14 @@ function turn(state,u,side) {
 export function strike(state,attacker,defender,random=Math.random) {
   if (attacker.hp<=0 || defender.hp<=0 || attacker.immune>0 || defender.immune>0 ||
       attacker.side===defender.side || attacker.cooldown>0 || state.event || state.result) return;
-  combatHit(state,attacker,defender,damageOf(state,attacker,defender,random()));
+  combatHit(state,attacker,defender,damageOf(state,attacker,defender,random()),random);
 }
 
 function damageOf(state,attacker,defender,roll=0) {
   return Math.max(1,Math.round(attackOf(state,attacker)-defenseOf(state,defender)+roll*3));
 }
 
-function combatHit(state,attacker,defender,damage) {
+function combatHit(state,attacker,defender,damage,random) {
   attacker.cooldown=.68;
   effect(state,attacker,'⚔','#fff2cf');
   defender.hp=Math.max(0,defender.hp-damage);
@@ -156,20 +197,15 @@ function combatHit(state,attacker,defender,damage) {
   effect(state,defender,'敗北','#ff9e93');
   if (defender.king) {
     state.result=defender.side==='red' ? 'clear' : 'over';
-  } else {
+  } else if (defender.side==='blue' || random()<rules.enemyDefection) {
     turn(state,defender,attacker.side);
   }
   return true;
 }
 
 function openQuestion(state, now) {
-  const level = state.level;
-  const list = state.retries[level] ??= [];
-  const retryIndex = list.findIndex(item => item.wait<=0 && item.template!==state.previous?.template);
-  const retry = retryIndex<0 ? null : list.splice(retryIndex,1)[0].template;
-  list.forEach(item => item.wait--);
-  state.event.question=generateQuestion(level,state.previous,retry);
-  state.previous=state.event.question;
+  state.questionHistory ??= newQuestionHistory();
+  state.event.question=generateQuestion(state.level,state.questionHistory);
   state.event.started=now;
 }
 export function visit(state,site,now) {
@@ -185,10 +221,16 @@ export function answer(state,option,now) {
   const correct=option===q.correct;
   let change='';
   let battle=null;
+  const adjust=(key,label)=>{
+    const rate=correct ? rules.correctBoost : -rules.wrongPenalty;
+    const before=state[key] ?? 1;
+    state[key]=clamp(before*(1+rate),rules.minimumMultiplier,rules.maximumMultiplier);
+    const after=Math.round((state[key]-1)*1000)/10;
+    return `味方の${label} ${state[key]===before?'（上限・下限に到達）':'が'+(correct?'上昇':'低下')} ／ 基準比 ${after>=0?'+':''}${after}%`;
+  };
   switch(event.site.type) {
     case 'village':
-      state.defenseMultiplier=(state.defenseMultiplier ?? 1)*(correct ? 1+rules.villageDefense : 1-rules.villageDefense);
-      change=`味方の防御力 ${correct ? '+' : '−'}${Math.round(rules.villageDefense*100)}%`;
+      change=adjust('defenseMultiplier','防御力');
       break;
     case 'spring': {
       const rate=correct ? rules.springHeal : -rules.springHurt;
@@ -199,8 +241,7 @@ export function answer(state,option,now) {
       break;
     }
     case 'training':
-      state.attackMultiplier*=correct ? 1+rules.training : 1-rules.training;
-      change=`味方の攻撃力 ${correct ? '+' : '−'}${Math.round(rules.training*100)}%`;
+      change=adjust('attackMultiplier','攻撃力');
       break;
     case 'checkpoint': {
       const nearest=side=>army(state,side).sort((a,b)=>
@@ -215,17 +256,14 @@ export function answer(state,option,now) {
       break;
     }
   }
-  const retries=state.retries[q.level] ??= [];
-  if (!correct && !retries.some(item=>item.template===q.template)) {
-    retries.push({template:q.template,wait:1});
-  }
+  if (!correct) queueReview(state.questionHistory ??= newQuestionHistory(),q);
   event.answer={option,correct,change,battle};
-  return {date:new Date(now).toISOString(),level:q.level,passage:q.passage,prompt:q.prompt,
+  return {date:new Date(now).toISOString(),level:q.level,questionId:q.id ?? null,passage:q.passage,prompt:q.prompt,
     selection:option,correctAnswer:q.correct,correct,elapsed:Math.max(0,now-event.started),kind:q.kind};
 }
 
 // Only the two participants move and fight. The overworld clock stays paused.
-export function tickCheckpoint(state,dt) {
+export function tickCheckpoint(state,dt,random=Math.random) {
   const event=state.event, result=event?.answer, battle=result?.battle;
   if (!battle || battle.phase==='done') return false;
   const blue=state.units.find(u=>u.id===battle.blue);
@@ -261,14 +299,14 @@ export function tickCheckpoint(state,dt) {
   // The designated victor can take damage, but the opponent cannot land a finishing blow.
   const damage=wins ? Math.max(base,Math.ceil(target.maxHp/4)) : Math.min(base,Math.max(0,target.hp-1));
   const dealt=Math.min(target.hp,damage);
-  const defeated=combatHit(state,attacker,target,dealt);
+  const defeated=combatHit(state,attacker,target,dealt,random);
   battle.hit={side:battle.turn,damage:dealt};
   battle.wait=.36;
   battle.turn=battle.turn==='blue' ? 'red' : 'blue';
   if (defeated) {
     battle.phase='finish';
     battle.wait=.72;
-    result.change=target.side===attacker.side ? '敗れた兵士が勝った軍に寝返った' : '勝った軍が満員のため、敗れた兵士は戦場を離れた';
+    result.change=target.side===attacker.side ? '敗れた兵士が勝った軍に寝返った' : '敗れた兵士は戦闘で撃破された';
   }
   return true;
 }
@@ -298,33 +336,34 @@ export function tick(map,state,input,dt,now=Date.now()) {
     visit(state,site,now);
     return;
   }
-  const blue=army(state,'blue'), red=army(state,'red');
+  const blue=[], red=[];
   const enemyKing=state.units[1];
-  const teams={blue:[king,...blue],red:[enemyKing,...red]};
   for (const u of state.units) {
     if (u.hp<=0) continue;
     u.cooldown=Math.max(0,u.cooldown-dt);
     u.immune=Math.max(0,u.immune-dt);
+    if (!u.king) (u.side==='blue'?blue:red).push(u);
   }
+  const teams=[[king,...blue],[enemyKing,...red]];
   state.combatClock-=dt;
   if (state.combatClock<=0) {
     state.combatClock=.12;
     const targets=[new Map(),new Map()];
-    for (const [index,team] of Object.values(teams).entries()) {
+    for (const [index,team] of teams.entries()) {
       for (const u of team) {
         const key=Math.floor(u.x/2)+100*Math.floor(u.y/2);
         if (!targets[index].has(key)) targets[index].set(key,[]);
         targets[index].get(key).push(u);
       }
     }
-    for (const [index,team] of Object.values(teams).entries()) {
+    for (const [index,team] of teams.entries()) {
       for (const u of team) {
-        if (u.immune || u.side!==(index===0?'blue':'red')) continue;
+        if (u.hp<=0 || u.cooldown || u.immune || u.side!==(index===0?'blue':'red')) continue;
         const cx=Math.floor(u.x/2), cy=Math.floor(u.y/2);
-        let closest=null, best=1.02;
+        let closest=null, best=1.02**2;
         for (let y=cy-1;y<=cy+1;y++) for (let x=cx-1;x<=cx+1;x++) {
           for (const enemy of targets[1-index].get(x+100*y) ?? []) {
-            const gap=distance(u,enemy);
+            const gap=(u.x-enemy.x)**2+(u.y-enemy.y)**2;
             if (gap<best && enemy.hp>0 && !enemy.immune && enemy.side!==u.side &&
                 passable(map,state,(u.x+enemy.x)/2,(u.y+enemy.y)/2)) {
               best=gap; closest=enemy;
@@ -341,13 +380,24 @@ export function tick(map,state,input,dt,now=Date.now()) {
   if (input.x) state.direction=Math.sign(input.x);
   blue.forEach((u,i)=>{
     if (u.side!=='blue' || u.hp<=0) return;
-    const column=Math.floor(i/9), row=i%9;
-    const target={x:clamp(king.x+formation*(1.45-column*.62),1,width-2),
-      y:clamp(king.y+(row-4)*.67,1,height-2)};
+    const column=Math.floor(i/7), row=i%7;
+    const target={x:clamp(king.x+formation*(1.65-column*.58),1,width-2),
+      y:clamp(king.y+(row-3)*.55,1,height-2)};
     steer(map,state,u,target,8.3,dt);
   });
   for (const u of red) {
-    if (u.side==='red' && u.hp>0 && distance(u,king)<6.3) steer(map,state,u,king,3.2,dt);
+    if (u.side!=='red' || u.hp<=0) continue;
+    const home={x:u.homeX ?? u.x,y:u.homeY ?? u.y};
+    if (Math.abs(u.x-king.x)>4 && distance(u,home)<.1) continue;
+    let target=null, nearest=1.85**2;
+    if (distance(u,home)<4) {
+      for (const ally of teams[0]) {
+        if (ally.side!=='blue' || ally.hp<=0 || ally.immune>0) continue;
+        const gap=(u.x-ally.x)**2+(u.y-ally.y)**2;
+        if (gap<nearest) { target=ally;nearest=gap; }
+      }
+    }
+    if (target || distance(u,home)>.1) steer(map,state,u,target ?? home,target?2.5:2.8,dt);
   }
   if (state.completed.length===3 && distance(enemyKing,king)<5) steer(map,state,enemyKing,king,2.6,dt);
   state.effects=state.effects.filter(item=>item.until>state.clock);
