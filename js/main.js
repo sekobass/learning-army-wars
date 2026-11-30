@@ -1,0 +1,329 @@
+import {makeMap,startStage,tick,answer,advance,army,attackOf} from './game.js';
+import {facilities,rules} from './config.js';
+import {kinds} from './questions.js';
+import {drawHero,drawBattle} from './draw.js';
+import {load,save,summary,csv} from './storage.js';
+
+const $=id=>document.getElementById(id);
+const pane=$('panel'), lesson=$('lesson');
+const restored=load();
+const data=restored.data;
+let state=data.progress, map, playing=false, shownResult=false, noticeTimer;
+const keys=new Set(), pointers=new Map();
+
+function notify(message) {
+  $('notice').textContent=message;
+  $('notice').hidden=false;
+  clearTimeout(noticeTimer);
+  noticeTimer=setTimeout(()=>$('notice').hidden=true,3500);
+}
+function persist() {
+  data.progress=state;
+  if (state) data.retries=state.retries;
+  if (!save(data)) notify('保存できませんでした。ブラウザーの保存設定を確認してください。');
+}
+if (restored.error) notify('保存データを読み込めませんでした。');
+
+function create(tag,text='',className='') {
+  const el=document.createElement(tag);
+  el.textContent=text;
+  if (className) el.className=className;
+  return el;
+}
+function button(text,action,style='') {
+  const el=create('button',text,style);
+  el.addEventListener('click',action);
+  return el;
+}
+function actions(...buttons) {
+  const el=create('div','','actions');
+  el.append(...buttons);
+  return el;
+}
+const close=()=>pane.close();
+const closeButton=()=>button('閉じる',close);
+function panel(title,...content) {
+  keys.clear();
+  pointers.clear();
+  const heading=create('h2',title);
+  heading.id='panel-title';
+  pane.setAttribute('aria-labelledby',heading.id);
+  $('panel-content').replaceChildren(heading,...content);
+  if (!pane.open) pane.showModal();
+}
+function confirmAction(title,message,next) {
+  panel(title,create('p',message),actions(button('キャンセル',close),button('実行する',()=>{close();next();},'gold')));
+}
+function syncMenu() {
+  $('level-label').textContent='LV'+data.level;
+  $('resume').disabled=!state;
+  $('menu').hidden=!playing;
+}
+function showTitle() {
+  playing=false;
+  keys.clear(); pointers.clear();
+  $('play').hidden=true;
+  $('home').hidden=false;
+  if (lesson.open) lesson.close();
+  if (pane.open) close();
+  persist(); syncMenu();
+}
+function run(next) {
+  state=next;
+  map=makeMap(state.stage);
+  playing=true;
+  shownResult=false;
+  $('home').hidden=true;
+  $('play').hidden=false;
+  if (pane.open) close();
+  keys.clear(); pointers.clear();
+  syncMenu(); persist();
+  if (state.event) renderLesson();
+  if (state.result) resultPanel();
+}
+function begin(stage=1,carry={}) {
+  const next=startStage(stage,data.level,carry);
+  next.retries=data.retries;
+  next.previous=state?.previous ?? null;
+  run(next);
+}
+function restartStage() {
+  confirmAction('ステージを再挑戦','ステージの最初から再開します。これまでの学習記録は残ります。',()=>begin(state.stage,state.carry));
+}
+function levels() {
+  const grid=create('div','','level-grid');
+  kinds.forEach((kind,i)=>{
+    const level=i+1;
+    const el=button(`LV${level}  ${kind}`,()=>{
+      data.level=level;
+      if (state) state.level=level;
+      persist();syncMenu();levels();
+    });
+    el.setAttribute('aria-pressed',String(data.level===level));
+    grid.append(el);
+  });
+  panel('学習レベル設定',create('p','ステージに関係なく選べます。変更は次の問題から反映されます。'),grid,actions(closeButton()));
+}
+function help() {
+  panel('遊び方',
+    create('p','矢印キー、WASDキー、または画面の方向ボタンで、王様を動かします。味方兵士は王様についていき、敵に近づくと自動で戦います。'),
+    create('p','岩の壁には学習施設のある通り道が一つあります。王様を施設の印まで進め、3問に答えて先へ進みます。回答に時間制限はありません。'),
+    create('p','正解すると学習戦に勝利し、施設ごとの効果が発生します。敵の城で赤い王様を倒すとクリアです。王様のHPがなくなるとゲームオーバーです。'),
+    actions(closeButton()));
+}
+function resetHistory() {
+  confirmAction('学習記録を消去','すべての回答とステージクリアの履歴を消去します。',()=>{
+    data.answers=[];data.clears=[];data.retries={};
+    if (state) state.retries=data.retries;
+    persist();history();
+  });
+}
+function settings() {
+  panel(playing?'メニュー':'設定',actions(
+    ...(playing?[button('進軍に戻る',close,'gold'),button('ステージを再挑戦',restartStage),button('タイトルへ',showTitle)]:[]),
+    button('遊び方',help),button('学習記録',history),button('学習レベル設定',levels),
+    button('進行データを消去',()=>confirmAction('進行データを消去','ステージの進行と保存中のゲームを消去します。学習記録と学習レベルは残ります。',()=>{
+      state=null;showTitle();
+    })),
+    closeButton()));
+}
+function exportHistory() {
+  const url=URL.createObjectURL(new Blob([csv(data)],{type:'text/csv;charset=utf-8'}));
+  const a=document.createElement('a');
+  a.href=url;a.download='chiryaku-wars-learning.csv';a.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+const score=rows=>{
+  const {count,correct,rate}=summary(rows);
+  return rate===null?'—':`${correct}/${count}（${rate}%）`;
+};
+function history() {
+  const totals=summary(data.answers);
+  const overview=create('p',`累計 ${totals.count}問 ／ 正解 ${totals.correct}問 ／ 正答率 ${totals.rate ?? '—'}${totals.rate===null?'':'%'}`);
+  const table=create('table');
+  const labels=create('tr');
+  for (const label of ['レベル','レベル別正答率','問題の種類','種類別正答率']) {
+    const cell=create('th',label);cell.scope='col';labels.append(cell);
+  }
+  const head=create('thead');head.append(labels);table.append(head);
+  const body=create('tbody');table.append(body);
+  kinds.forEach((kind,i)=>{
+    const row=create('tr');
+    for (const value of ['LV'+(i+1),score(data.answers.filter(x=>x.level===i+1)),kind,score(data.answers.filter(x=>x.kind===kind))]) row.append(create('td',value));
+    body.append(row);
+  });
+  const records=create('div','','records');
+  const clearlist=create('ul');
+  [...data.clears].reverse().forEach(row=>clearlist.append(create('li',`ステージ ${row.stage} ／ LV${row.level} ／ ${new Date(row.date).toLocaleString('ja-JP')}`)));
+  records.append(create('h3','クリア履歴'),data.clears.length?clearlist:create('p','まだ記録はありません。'),create('h3','回答履歴'));
+  [...data.answers].reverse().forEach(row=>{
+    const detail=create('details');
+    detail.append(create('summary',`${row.correct?'○':'×'} LV${row.level} ${row.prompt}`),
+      create('p',row.passage),create('p',`回答：${row.selection} ／ 正解：${row.correctAnswer}`),
+      create('p',`${new Date(row.date).toLocaleString('ja-JP')} ／ ${(row.elapsed/1000).toFixed(1)}秒`));
+    records.append(detail);
+  });
+  panel('学習記録',overview,table,records,actions(button('CSV出力',exportHistory),button('学習記録を消去',resetHistory),closeButton()));
+}
+
+function renderLesson() {
+  const event=state.event, question=event.question, result=event.answer;
+  const label=create('h2',facilities[event.site.type].name);
+  label.id='lesson-title';
+  const heading=create('div','','lesson-heading');
+  heading.append(label,create('strong',`LV${question.level}　${event.index+1} / 3 問`));
+  const options=create('div','','options');
+  question.options.forEach(option=>{
+    const el=button(option,()=>{
+      const entry=answer(state,option,Date.now());
+      if (!entry) return;
+      data.answers.push(entry);
+      persist();renderLesson();
+    });
+    if (result) {
+      el.disabled=true;
+      if(option===question.correct) el.dataset.correct='';
+      else if(option===result.option) el.dataset.wrong='';
+    }
+    options.append(el);
+  });
+  $('lesson-content').replaceChildren(heading,create('p',question.passage,'passage'),create('p',question.prompt,'prompt'),options);
+  if (result) {
+    const feedback=create('div','','feedback');
+    feedback.setAttribute('role','status');
+    const duel=create('div','','duel');
+    const blue=create('span','♟','blue '+(result.correct?'winner':'loser'));
+    const red=create('span','♟','red '+(result.correct?'loser':'winner'));
+    red.style.setProperty('--toward','-8px');
+    blue.setAttribute('aria-hidden','true');red.setAttribute('aria-hidden','true');
+    duel.append(blue,create('span','⚔'),red,create('span',result.correct?'勝利！':'敗北'));
+    feedback.append(duel,create('p',result.change));
+    if (!result.correct) feedback.append(create('p',`正解：${question.correct}`),create('p',question.explanation));
+    const next=button(event.index===2?'進軍をつづける':'次の問題',()=>{
+      advance(state,Date.now());persist();
+      if (state.event) renderLesson();
+      else lesson.close();
+    },'gold');
+    $('lesson-content').append(feedback,actions(next));
+    next.disabled=true;
+    setTimeout(()=>{
+      next.disabled=false;
+      if (next.isConnected) next.focus({preventScroll:true});
+    },matchMedia('(prefers-reduced-motion: reduce)').matches?0:550);
+  }
+  lesson.scrollTop=0;
+  if (!lesson.open) lesson.showModal();
+}
+lesson.addEventListener('cancel',e=>e.preventDefault());
+pane.addEventListener('cancel',e=>{if (playing && state?.result) e.preventDefault();});
+
+function resultPanel() {
+  shownResult=true;
+  if(state.result==='clear'){
+    if (!state.recorded) {
+      data.clears.push({date:new Date().toISOString(),stage:state.stage,level:state.level});
+      state.recorded=true;
+    }
+    const veterans=army(state,'blue').map(u=>u.xp).sort((a,b)=>b-a);
+    const next=state.stage<rules.stages
+      ? button('次のステージ',()=>begin(state.stage+1,{army:veterans.length,veterans}),'gold')
+      : button('タイトルへ',showTitle,'gold');
+    panel(state.stage===rules.stages?'全10ステージ クリア！':`ステージ ${state.stage} クリア！`,
+      create('p','敵の王を倒しました。'),
+      actions(next,...(state.stage<rules.stages?[button('タイトルへ',showTitle)]:[])));
+  } else {
+    panel('ゲームオーバー',create('p','味方の王様が倒れました。'),
+      actions(button('ステージを再挑戦',()=>begin(state.stage,state.carry),'gold'),button('タイトルへ',showTitle)));
+  }
+  persist();
+}
+
+function hud() {
+  const blue=army(state,'blue'),red=army(state,'red'), [king,enemy]=state.units;
+  const percent=blue.length ? Math.round(100*blue.reduce((n,u)=>n+u.hp/u.maxHp,0)/blue.length) : 0;
+  const power=list=>Math.round(list.reduce((n,u)=>n+(attackOf(state,u)+u.defense)*u.hp/u.maxHp,0));
+  const metrics=[
+    ['ステージ',`${state.stage}/${rules.stages}`],['学習','LV'+state.level],
+    ['味方',blue.length+'人'],['敵',red.length+'人'],
+    ['王様HP',`${king.hp}/${king.maxHp}`],['味方平均HP',percent+'%'],
+    ['味方戦闘力',power([king,...blue])],['敵戦闘力',power([enemy,...red])]
+  ];
+  const signature=JSON.stringify(metrics);
+  if($('status').dataset.value!==signature){
+    $('status').dataset.value=signature;
+    $('status').replaceChildren(...metrics.map(([label,value])=>{
+      const el=create('span',label);el.append(create('b',value));return el;
+    }));
+  }
+  const site=map.sites[state.completed.length];
+  const label=site ? `次の施設　${facilities[site.type].icon} ${facilities[site.type].name}　${state.completed.length}/3 通過` : '♜ 敵の城へ進軍';
+  $('site-label').textContent=label;
+}
+
+$('new').onclick=()=>state?confirmAction('はじめから','保存中のゲームを最初からやり直します。学習記録は残ります。',()=>begin()):begin();
+$('resume').onclick=()=>{if(state)run(state);};
+$('level-top').onclick=levels;
+$('level-home').onclick=levels;
+$('help').onclick=help;
+$('history').onclick=history;
+$('settings').onclick=settings;
+$('menu').onclick=settings;
+const keymap={arrowup:'up',w:'up',arrowleft:'left',a:'left',arrowdown:'down',s:'down',arrowright:'right',d:'right'};
+window.addEventListener('keydown',e=>{
+  const key=e.key.toLowerCase();
+  if(playing && !pane.open && !lesson.open && keymap[key]){
+    e.preventDefault();keys.add(key);
+  }
+});
+window.addEventListener('keyup',e=>keys.delete(e.key.toLowerCase()));
+window.addEventListener('blur',()=>{keys.clear();pointers.clear();});
+$('controls').querySelectorAll('button').forEach(el=>{
+  el.addEventListener('pointerdown',e=>{
+    e.preventDefault();el.setPointerCapture(e.pointerId);pointers.set(e.pointerId,el.dataset.dir);
+  });
+  for(const type of ['pointerup','pointercancel','lostpointercapture']){
+    el.addEventListener(type,e=>pointers.delete(e.pointerId));
+  }
+});
+function input() {
+  const active=new Set([...keys].map(key=>keymap[key]).concat([...pointers.values()]));
+  return {x:Number(active.has('right'))-Number(active.has('left')),
+    y:Number(active.has('down'))-Number(active.has('up'))};
+}
+
+drawHero($('hero'));
+syncMenu();
+let previous=performance.now(), accumulated=0, saved=previous;
+const timestep=1/30;
+function frame(time) {
+  const dt=Math.min(.09,(time-previous)/1000);
+  previous=time;
+  if(playing) {
+    if(!pane.open && !state.event && !state.result && !document.hidden){
+      accumulated+=dt;
+      const direction=input();
+      while(accumulated>=timestep && !state.event && !state.result){
+        tick(map,state,direction,timestep);
+        accumulated-=timestep;
+      }
+      if(state.event){
+        keys.clear();pointers.clear();persist();renderLesson();
+      }
+    } else {
+      accumulated=0;
+    }
+    if(state.result && !shownResult) resultPanel();
+    if(!state.event) {
+      hud();drawBattle($('battle'),$('minimap'),map,state);
+    }
+    if(time-saved>1500 && !state.event && !pane.open){
+      persist();saved=time;
+    }
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+window.addEventListener('pagehide',()=>{if(playing)persist();});
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden && playing){keys.clear();pointers.clear();persist();}
+});
