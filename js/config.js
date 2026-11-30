@@ -3,6 +3,7 @@ export const rules = {
   enemyInitial: 30, enemyGrowth: 30, enemyDefection: .10,
   springHeal: .05, springHurt: .10, correctBoost: .01, wrongPenalty: .05,
   minimumMultiplier: .70, maximumMultiplier: 1.05,
+  enemyHitMultiplier: .48,
   rankGrowth: .50, turnHealth: .48, immunity: 1.8,
   ranks: [
     { name: '新兵', xp: 0, hp: 32, attack: 8, defense: 2 },

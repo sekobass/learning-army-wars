@@ -1,3 +1,4 @@
+import { moveEnemies } from './enemy-ai.js';
 import { rules, rankStats } from './config.js';
 import { generateQuestion, newQuestionHistory, queueReview } from './questions.js';
 
@@ -176,11 +177,13 @@ function turn(state,u,side) {
 export function strike(state,attacker,defender,random=Math.random) {
   if (attacker.hp<=0 || defender.hp<=0 || attacker.immune>0 || defender.immune>0 ||
       attacker.side===defender.side || attacker.cooldown>0 || state.event || state.result) return;
+  attacker.lastMelee=defender.lastMelee=state.clock;
   combatHit(state,attacker,defender,damageOf(state,attacker,defender,random()),random);
 }
 
 function damageOf(state,attacker,defender,roll=0) {
-  return Math.max(1,Math.round(attackOf(state,attacker)-defenseOf(state,defender)+roll*3));
+  const pressure=attacker.side==='red' && !attacker.king ? rules.enemyHitMultiplier : 1;
+  return Math.max(1,Math.round((attackOf(state,attacker)-defenseOf(state,defender)+roll*3)*pressure));
 }
 
 function combatHit(state,attacker,defender,damage,random) {
@@ -385,20 +388,7 @@ export function tick(map,state,input,dt,now=Date.now()) {
       y:clamp(king.y+(row-3)*.55,1,height-2)};
     steer(map,state,u,target,8.3,dt);
   });
-  for (const u of red) {
-    if (u.side!=='red' || u.hp<=0) continue;
-    const home={x:u.homeX ?? u.x,y:u.homeY ?? u.y};
-    if (Math.abs(u.x-king.x)>4 && distance(u,home)<.1) continue;
-    let target=null, nearest=1.85**2;
-    if (distance(u,home)<4) {
-      for (const ally of teams[0]) {
-        if (ally.side!=='blue' || ally.hp<=0 || ally.immune>0) continue;
-        const gap=(u.x-ally.x)**2+(u.y-ally.y)**2;
-        if (gap<nearest) { target=ally;nearest=gap; }
-      }
-    }
-    if (target || distance(u,home)>.1) steer(map,state,u,target ?? home,target?2.5:2.8,dt);
-  }
+  moveEnemies(map,state,red,blue,dt,(u,dx,dy)=>move(map,state,u,dx,dy));
   if (state.completed.length===3 && distance(enemyKing,king)<5) steer(map,state,enemyKing,king,2.6,dt);
   state.effects=state.effects.filter(item=>item.until>state.clock);
 }
