@@ -1,17 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {answer,advance,army,makeMap,makeUnit,passable,startStage,strike,tick,visit} from '../js/game.js';
+import {answer,advance,army,makeMap,makeUnit,passable,startStage,strike,tick,tickCheckpoint,visit} from '../js/game.js';
 import {rules} from '../js/config.js';
 import {generateQuestion} from '../js/questions.js';
 import {csv,load,save,summary} from '../js/storage.js';
 
 const randomGenerator=(seed)=>()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
 
+function finishCheckpoint(state) {
+  for(let i=0;i<300 && tickCheckpoint(state,1/30);i++) {}
+  if(state.event.answer.battle) assert.equal(state.event.answer.battle.phase,'done');
+}
+
 test('every level offers four distinct choices with exactly one correct answer',()=>{
   const random=randomGenerator(123);
   for(let level=1;level<=10;level++){
     let previous=null;
-    const correctPositions=new Set();
+    const correctPositions=new Set(), templates=new Set();
     for(let i=0;i<200;i++){
       const q=generateQuestion(level,previous,null,random);
       assert.equal(new Set(q.options).size,4);
@@ -19,9 +24,11 @@ test('every level offers four distinct choices with exactly one correct answer',
       assert.notEqual(q.template,previous?.template);
       assert.notEqual(q.passage,previous?.passage);
       correctPositions.add(q.options.indexOf(q.correct));
+      templates.add(q.template);
       previous=q;
     }
     assert.equal(correctPositions.size,4);
+    assert.ok(templates.size>=3);
   }
 });
 
@@ -80,19 +87,29 @@ test('quiz holds time and movement, locks answer, and reports victory exactly wh
       const q=state.event.question;
       const pick=correct?q.correct:q.options.find(option=>option!==q.correct);
       if(type==='spring') state.units[0].hp=correct?80:1;
+      const sides=state.units.map(({id,side})=>[id,side]);
+      const enemyCount=army(state,'red').length;
       const row=answer(state,pick,1234);
       assert.equal(row.correct,correct);
       assert.equal(row.elapsed,234);
       assert.equal(state.event.answer.correct,correct);
       assert.equal(answer(state,q.correct,1235),null);
       assert.equal(state.result,null);
-      if(type==='village') assert.equal(army(state,'blue').length,10+(correct?3:-3));
+      assert.deepEqual(state.units.map(({id,side})=>[id,side]),sides);
+      assert.equal(army(state,'red').length,enemyCount);
+      assert.equal(army(state,'blue').length,10);
+      if(type==='village') assert.equal(state.defenseMultiplier,correct?1.10:.90);
       if(type==='spring') assert.equal(state.units[0].hp,correct?112:1);
       if(type==='training') assert.equal(state.attackMultiplier,correct?1.05:.95);
-      if(type==='checkpoint') assert.equal(army(state,correct?'red':'blue').length,correct?7:9);
+      if(type==='checkpoint') {
+        assert.equal(advance(state,1250),false);
+        finishCheckpoint(state);
+        assert.equal(army(state,correct?'red':'blue').length,correct?enemyCount-1:9);
+      }
       assert.ok(advance(state,1300));
       if(!correct){
         answer(state,state.event.question.correct,1400);
+        finishCheckpoint(state);
         advance(state,1400);
         assert.equal(state.event.question.template,q.template);
       }
@@ -137,6 +154,7 @@ test('full campaign can clear all 10 stages at LV1',()=>{
         const king=state.units[0], target=map.sites[state.completed.length]??map.castle;
         if(state.event){
           answer(state,state.event.question.correct,i);
+          finishCheckpoint(state);
           advance(state,i);
           lessons++;
           continue;
@@ -193,4 +211,71 @@ test('200 soldiers can share a battlefield and resolve combat within the tick bu
   assert.ok(average<1000/30,`${average.toFixed(2)} ms averaged per tick`);
   assert.ok(state.units.some(u=>!u.king && u.hp<u.maxHp));
   assert.ok(army(state,'blue').length<=100 && army(state,'red').length<=100);
+});
+
+test('checkpoint deploys existing soldiers, resolves damage on contact and preserves the world clock',()=>{
+  for(const correct of [true,false]){
+    const state=startStage(2,1);
+    const site={...makeMap(2).sites[2],id:0};
+    visit(state,site,0);
+    const q=state.event.question;
+    const before=structuredClone(state.units);
+    answer(state,correct?q.correct:q.options.find(x=>x!==q.correct),1);
+    assert.deepEqual(state.units,before);
+    const battle=state.event.answer.battle;
+    const blue=state.units.find(u=>u.id===battle.blue);
+    const red=state.units.find(u=>u.id===battle.red);
+    tickCheckpoint(state,1/30);
+    assert.equal(battle.phase,'approach');
+    assert.equal(blue.hp,blue.maxHp);
+    assert.equal(red.hp,red.maxHp);
+    while(!battle.hit) tickCheckpoint(state,1/30);
+    assert.ok(Math.abs(blue.x-red.x)<=1.02);
+    assert.ok(red.hp<red.maxHp);
+    assert.equal(red.side,'red');
+    finishCheckpoint(state);
+    assert.equal(blue.side,correct?'blue':'red');
+    assert.equal(red.side,correct?'blue':'red');
+    assert.ok((correct?blue:red).hp<(correct?blue:red).maxHp);
+    assert.ok((correct?red:blue).immune>0);
+    assert.equal(state.clock,0);
+    assert.deepEqual(state.units[0],before[0]);
+  }
+});
+
+test('checkpoint does not spawn soldiers when an army has none',()=>{
+  for(const side of ['blue','red']){
+    const state=startStage(2,1);
+    state.units=state.units.filter(u=>u.king || u.side!==side);
+    const site={...makeMap(2).sites[2],id:0};
+    visit(state,site,0);
+    const before=structuredClone(state.units);
+    answer(state,state.event.question.correct,1);
+    assert.equal(state.event.answer.battle,null);
+    assert.equal(tickCheckpoint(state,1),false);
+    assert.deepEqual(state.units,before);
+    assert.equal(advance(state,2),true);
+  }
+});
+
+test('village defense applies to normal damage and resets on the next stage',()=>{
+  const losses=[true,false].map(correct=>{
+    const state=startStage(1,1);
+    visit(state,makeMap(1).sites[0],0);
+    for(let i=0;i<3;i++){
+      const q=state.event.question;
+      answer(state,correct?q.correct:q.options.find(x=>x!==q.correct),1);
+      advance(state,2);
+    }
+    const [blue,red]=state.units;
+    strike(state,red,blue,()=>0);
+    return blue.maxHp-blue.hp;
+  });
+  assert.ok(losses[0]<losses[1]);
+  assert.equal(startStage(2,1).defenseMultiplier,1);
+});
+
+test('enemy rosters increase across the campaign without exceeding the limit',()=>{
+  const counts=Array.from({length:10},(_,i)=>army(startStage(i+1,1),'red').length);
+  assert.deepEqual(counts,[15,25,35,45,55,65,75,85,95,100]);
 });

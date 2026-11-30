@@ -51,19 +51,20 @@ export function startStage(stage, level, carry={}) {
     }
     units.push(soldier);
   }
-  const enemies = Math.min(rules.limit, 9+(stage-1)*10);
+  const enemies = Math.min(rules.limit, rules.enemyInitial+(stage-1)*rules.enemyGrowth);
   for (let i=0; i<enemies; i++) {
     const zone = i%3;
     const slot = Math.floor(i/3);
     const rank = Math.min(3, Math.floor((stage-1+(i%5))/4));
     units.push(makeUnit(units.length,'red',32+zone*27+(slot%7)*2,center-3+(slot%6)*1.2,rank));
   }
-  return {stage,level,units,clock:0,completed:[],event:null,result:null,attackMultiplier:1,
+  return {stage,level,units,clock:0,completed:[],event:null,result:null,attackMultiplier:1,defenseMultiplier:1,
     previous:null,retries:{},carry,combatClock:0,effects:[],nextId:units.length};
 }
 
 export const army = (state,side) => state.units.filter(u => u.side === side && !u.king && u.hp>0);
 export const attackOf = (state,u) => u.attack*(u.side === 'blue' ? state.attackMultiplier : 1);
+export const defenseOf = (state,u) => u.defense*(u.side === 'blue' ? (state.defenseMultiplier ?? 1) : 1);
 export function passable(map,state,x,y,side='blue') {
   const col = Math.floor(x+.5), row = Math.floor(y+.5);
   const terrain = map.terrain[row]?.[col];
@@ -102,6 +103,7 @@ function steer(map,state,u,target,speed,dt) {
 }
 
 function effect(state,u,label,color) {
+  if (state.event?.answer?.battle) return;
   state.effects.push({x:u.x,y:u.y,label,color,until:state.clock+.75});
   if (state.effects.length>100) state.effects.shift();
 }
@@ -133,12 +135,19 @@ function turn(state,u,side) {
 export function strike(state,attacker,defender,random=Math.random) {
   if (attacker.hp<=0 || defender.hp<=0 || attacker.immune>0 || defender.immune>0 ||
       attacker.side===defender.side || attacker.cooldown>0 || state.event || state.result) return;
-  const damage=Math.max(1,Math.round(attackOf(state,attacker)-defender.defense+random()*3));
+  combatHit(state,attacker,defender,damageOf(state,attacker,defender,random()));
+}
+
+function damageOf(state,attacker,defender,roll=0) {
+  return Math.max(1,Math.round(attackOf(state,attacker)-defenseOf(state,defender)+roll*3));
+}
+
+function combatHit(state,attacker,defender,damage) {
   attacker.cooldown=.68;
   effect(state,attacker,'⚔','#fff2cf');
   defender.hp=Math.max(0,defender.hp-damage);
   effect(state,defender,'−'+damage,'#ffdf9a');
-  if (defender.hp>0) return;
+  if (defender.hp>0) return false;
   if (!attacker.king) {
     attacker.xp++;
     promote(attacker);
@@ -150,6 +159,7 @@ export function strike(state,attacker,defender,random=Math.random) {
   } else {
     turn(state,defender,attacker.side);
   }
+  return true;
 }
 
 function openQuestion(state, now) {
@@ -173,21 +183,16 @@ export function answer(state,option,now) {
   if (!event || event.answer || !event.question.options.includes(option)) return null;
   const q=event.question;
   const correct=option===q.correct;
-  const blue=army(state,'blue'), red=army(state,'red');
   let change='';
+  let battle=null;
   switch(event.site.type) {
-    case 'village': {
-      const source=correct ? red : blue;
-      const side=correct ? 'blue' : 'red';
-      const selected=[...source].sort((a,b)=>distance(a,event.site)-distance(b,event.site));
-      const count=Math.min(rules.village,rules.limit-(correct ? blue.length : red.length));
-      selected.slice(0,count).forEach(u=>turn(state,u,side));
-      change=`${Math.min(count,source.length)}人が${correct ? '味方' : '敵'}になった`;
+    case 'village':
+      state.defenseMultiplier=(state.defenseMultiplier ?? 1)*(correct ? 1+rules.villageDefense : 1-rules.villageDefense);
+      change=`味方の防御力 ${correct ? '+' : '−'}${Math.round(rules.villageDefense*100)}%`;
       break;
-    }
     case 'spring': {
       const rate=correct ? rules.springHeal : -rules.springHurt;
-      for (const u of [state.units[0], ...blue]) {
+      for (const u of [state.units[0], ...army(state,'blue')]) {
         u.hp=clamp(u.hp+Math.round(u.maxHp*rate),1,u.maxHp);
       }
       change=correct ? '味方全体のHPが回復' : '味方全体のHPが減少';
@@ -198,14 +203,14 @@ export function answer(state,option,now) {
       change=`味方の攻撃力 ${correct ? '+' : '−'}${Math.round(rules.training*100)}%`;
       break;
     case 'checkpoint': {
-      const targets=[...red].sort((a,b)=>distance(a,event.site)-distance(b,event.site));
-      if (correct) {
-        targets.slice(0,rules.checkpointWin).forEach(u=>u.hp=0);
-        change=`守備兵を${Math.min(targets.length,rules.checkpointWin)}人倒した`;
+      const nearest=side=>army(state,side).sort((a,b)=>
+        a.immune-b.immune || distance(a,event.site)-distance(b,event.site))[0];
+      const blue=nearest('blue'), red=nearest('red');
+      if (blue && red) {
+        battle={blue:blue.id,red:red.id,phase:'deploy',wait:0,turn:'blue',hit:null};
       } else {
-        const count=Math.min(rules.checkpointLoss,blue.length,rules.limit-red.length);
-        blue.slice(0,count).forEach(u=>turn(state,u,'red'));
-        change=`味方兵士${count}人が寝返った`;
+        change=red ? '味方の兵士がいないため、関所の戦闘は発生しません。'
+          : '敵の兵士がいないため、関所の戦闘は発生しません。';
       }
       break;
     }
@@ -214,14 +219,63 @@ export function answer(state,option,now) {
   if (!correct && !retries.some(item=>item.template===q.template)) {
     retries.push({template:q.template,wait:1});
   }
-  event.answer={option,correct,change};
+  event.answer={option,correct,change,battle};
   return {date:new Date(now).toISOString(),level:q.level,passage:q.passage,prompt:q.prompt,
     selection:option,correctAnswer:q.correct,correct,elapsed:Math.max(0,now-event.started),kind:q.kind};
 }
 
+// Only the two participants move and fight. The overworld clock stays paused.
+export function tickCheckpoint(state,dt) {
+  const event=state.event, result=event?.answer, battle=result?.battle;
+  if (!battle || battle.phase==='done') return false;
+  const blue=state.units.find(u=>u.id===battle.blue);
+  const red=state.units.find(u=>u.id===battle.red);
+  const units={blue,red};
+  if (battle.phase==='deploy') {
+    blue.x=event.site.x-2; red.x=event.site.x+2;
+    blue.y=red.y=event.site.y;
+    battle.phase='approach';
+    return true;
+  }
+  for (const unit of [blue,red]) {
+    unit.immune=Math.max(0,unit.immune-dt);
+    unit.cooldown=Math.max(0,unit.cooldown-dt);
+  }
+  if (battle.phase==='approach') {
+    const step=Math.min(.5*Math.max(0,distance(blue,red)-.7),2.5*dt);
+    blue.x+=step;red.x-=step;
+    if (distance(blue,red)<.72) battle.phase='fight';
+    return true;
+  }
+  battle.wait=Math.max(0,battle.wait-dt);
+  if (battle.phase==='finish') {
+    if (!battle.wait) battle.phase='done';
+    return true;
+  }
+  if (battle.wait || blue.immune || red.immune || distance(blue,red)>1.02) return true;
+  const attacker=units[battle.turn];
+  const target=attacker===blue ? red : blue;
+  if (attacker.cooldown) return true;
+  const wins=(attacker===blue)===result.correct;
+  const base=damageOf(state,attacker,target);
+  // The designated victor can take damage, but the opponent cannot land a finishing blow.
+  const damage=wins ? Math.max(base,Math.ceil(target.maxHp/4)) : Math.min(base,Math.max(0,target.hp-1));
+  const dealt=Math.min(target.hp,damage);
+  const defeated=combatHit(state,attacker,target,dealt);
+  battle.hit={side:battle.turn,damage:dealt};
+  battle.wait=.36;
+  battle.turn=battle.turn==='blue' ? 'red' : 'blue';
+  if (defeated) {
+    battle.phase='finish';
+    battle.wait=.72;
+    result.change=target.side===attacker.side ? '敗れた兵士が勝った軍に寝返った' : '勝った軍が満員のため、敗れた兵士は戦場を離れた';
+  }
+  return true;
+}
+
 export function advance(state,now) {
   const event=state.event;
-  if (!event?.answer) return false;
+  if (!event?.answer || (event.answer.battle && event.answer.battle.phase!=='done')) return false;
   if (++event.index===3) {
     state.completed.push(event.site.id);
     state.event=null;

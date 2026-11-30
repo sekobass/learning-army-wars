@@ -121,3 +121,26 @@ export function drawBattle(canvas,minimap,map,state) {
   rectangle(mc,'#a6e0ff',king.x*2-2,king.y*2-2,5,5);
   mc.strokeStyle='#f8e0a580';mc.strokeRect(ox*2,oy*2,Math.min(223,w/s*2),Math.min(43,h/s*2));
 }
+
+export function drawCheckpoint(canvas,state,battle) {
+  const c=canvas.getContext('2d');
+  const {site}=state.event;
+  rectangle(c,'#284334',0,0,320,96);
+  rectangle(c,'#897b54',0,25,320,57);
+  rectangle(c,'#a59766',0,28,320,44);
+  c.textAlign='center';
+  c.font='bold 11px system-ui';
+  for(const side of ['blue','red']){
+    const unit=state.units.find(u=>u.id===battle[side]);
+    const x=battle.phase==='deploy' ? (side==='blue'?56:264) : 160+(unit.x-site.x)*51;
+    const swing=battle.hit && battle.hit.side===side && battle.phase==='fight' && battle.wait>.18;
+    const offset=swing ? (side==='blue'?12:-12) : 0;
+    if(unit.hp>0) soldier(c,unit,x+offset,56,36);
+    c.fillStyle=unit.side==='blue'?'#b9dfff':'#ffc2b5';
+    c.fillText(`HP ${unit.hp} / ${unit.maxHp}`,side==='blue'?52:268,16);
+    if(battle.hit && battle.wait>.10 && battle.hit.side!==side){
+      c.fillStyle='#fff0bf';
+      c.fillText(battle.hit.damage ? '−'+battle.hit.damage : '防いだ',x,38);
+    }
+  }
+}

@@ -67,11 +67,7 @@ dialog p{line-height:1.65}
 .feedback{margin-top:12px;border:1px solid var(--line);border-radius:8px;padding:10px;background:#1b3228}
 .feedback p{margin:.35em 0}
 .duel{display:flex;align-items:center;gap:.5rem;color:var(--gold);font-size:1.25rem;font-weight:900}
-.duel .blue,.duel .red{font-size:1.5rem;display:inline-block;color:#a1d7ff}.duel .red{color:#ff9d92}
-.duel .winner{animation:lunge .46s ease-out}.duel .loser{animation:stagger .55s ease-out}
-@keyframes lunge{50%{transform:translateX(var(--toward,8px)) scale(1.28)}}
-@keyframes stagger{55%{transform:translateX(var(--toward,8px)) rotate(21deg);opacity:.35}}
-@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important}}
+.checkpoint-battle{width:min(100%,480px);height:auto;margin:.5rem auto;border:1px solid var(--line);border-radius:5px}
 #notice{position:fixed;z-index:10;bottom:12px;left:12px;background:#5b372d;color:white;padding:10px;border-radius:4px}
 table{width:100%;border-collapse:collapse}th,td{text-align:left;border-bottom:1px solid var(--line);padding:.5em}.records{max-height:30vh;overflow:auto;margin-top:1em}.records details{padding:.4em;border-bottom:1px solid var(--line)}
 @media (pointer:coarse),(max-width:720px){.controls{display:grid}.top{height:52px;padding-inline:10px}.play,.home{min-height:0}.play{height:calc(100dvh - 52px);padding:5px}.home{min-height:calc(100dvh - 52px)}}

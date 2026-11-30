@@ -1,7 +1,7 @@
 export const rules = {
-  stages: 10, initialArmy: 10, limit: 100, village: 3,
+  stages: 10, initialArmy: 10, limit: 100, enemyInitial: 15, enemyGrowth: 10, villageDefense: .10,
   springHeal: .20, springHurt: .10, training: .05,
-  checkpointWin: 2, checkpointLoss: 1, turnHealth: .48, immunity: 1.8,
+  turnHealth: .48, immunity: 1.8,
   ranks: [
     { name: '新兵', xp: 0, hp: 32, attack: 8, defense: 2 },
     { name: '兵士', xp: 2, hp: 40, attack: 11, defense: 3 },
