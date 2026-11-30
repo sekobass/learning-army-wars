@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {markEnemyPursuit,moveEnemies} from '../js/enemy-ai.js';
+import {activityOf,enemyActivitySnapshot} from '../js/enemy-activity.js';
+const enemyAttacked=u=>activityOf(u).attacks>0;
 import {army,makeMap,makeUnit,startStage,tick,visit,answer,strike} from '../js/game.js';
 
 const idle={x:0,y:0};
@@ -36,7 +39,7 @@ function scenario(stage,squads) {
 
 test('a detected allied soldier takes fire, and retreating triggers pursuit beyond initial sight range',()=>{
   const {state,map,groups:[squad],king,ally}=scenario(6,[[13,10]]);
-  run(map,state,.65);
+  run(map,state,.92);
   assert.ok(ally.hp<ally.maxHp || squad.some(u=>u.cooldown>0));
   const front=Math.min(...squad.map(u=>u.x));
   const before=king.x;
@@ -151,4 +154,78 @@ test('a living allied blocker holds a pursuer in melee until the route clears',(
   run(map,state,.25);
   assert.ok(enemy.x>before+.25);
   assert.equal(enemy.pursuingKing,true);
+});
+
+test('every stage infantryman starts pursuit on an X-axis pass and reaches attack range from its spawn',()=>{
+  for(let stage=1;stage<=10;stage++){
+    const map=makeMap(stage), roster=startStage(stage,1);
+    const guards=army(roster,'red');
+    for(const soldier of guards){
+      const u={...soldier};
+      const king={...roster.units[0],x:u.x+.01,cooldown:120};
+      const state={...roster,units:[king,{...roster.units[1],hp:0},u],
+        effects:[],completed:[0,1,2]};
+      markEnemyPursuit(state,king,u.x-.01);
+      assert.equal(u.pursuingKing,true,'stage '+stage+' soldier '+u.id);
+      king.x=5;
+      for(let i=0;i<1800 && !enemyAttacked(u);i++) tick(map,state,idle,1/30,0);
+      const entry=enemyActivitySnapshot(state).soldiers[0];
+      assert.ok(entry.attacks>0,JSON.stringify({stage,x:soldier.x,y:soldier.y,...entry}));
+      assert.ok(entry.distance>0);
+      assert.ok(entry.maxStill<=2.03);
+    }
+  }
+});
+
+test('leftward X passes trigger pursuit, and defections are initialized even far from the king',()=>{
+  const {state,map,king,ally,groups:[squad]}=scenario(7,[[20,13]]);
+  king.x=19.99;king.y=5;
+  markEnemyPursuit(state,king,20.5);
+  assert.ok(squad.every(u=>u.pursuingKing));
+  king.x=6;king.y=11;ally.x=19;ally.y=11;ally.hp=1;
+  const red=squad[0];
+  strike(state,red,ally,()=>0);
+  assert.equal(ally.pursuingKing,true);
+  assert.equal(ally.side,'red');
+  const resumed=JSON.parse(JSON.stringify(state));
+  resumed.units= resumed.units.filter(u=>u.king || u.id===ally.id);
+  resumed.units[0].cooldown=20;
+  const renewed=resumed.units[2];
+  run(map,resumed,1);
+  assert.equal(enemyActivitySnapshot(resumed).soldiers[0].reason,'immunity');
+  run(map,resumed,8);
+  assert.equal(renewed.pursuingKing,true);
+  assert.ok(enemyActivitySnapshot(resumed).soldiers[0].attacks>0);
+});
+
+test('a blocked pursuit schedules a replan at two active seconds and resumes when the route clears',()=>{
+  const {state,map,king,ally,groups:[squad]}=scenario(6,[[14,11]]);
+  const u=squad[0];u.pursuingKing=true;
+  ally.hp=0;
+  const advance=(duration,move)=>{
+    for(let i=0;i<Math.round(duration*30);i++){
+      state.clock+=1/30;
+      moveEnemies(map,state,[u],[],1/30,move,()=>null);
+    }
+  };
+  const still=()=>{};
+  advance(1,still);
+  assert.equal(enemyActivitySnapshot(state).soldiers[0].replans,0);
+  advance(1.1,still);
+  assert.equal(enemyActivitySnapshot(state).soldiers[0].replans,1);
+  advance(.4,(soldier,dx,dy)=>{soldier.x+=dx;soldier.y+=dy;});
+  assert.ok(u.x<14);
+  assert.equal(enemyActivitySnapshot(state).soldiers[0].target,king.id);
+});
+
+test('in-range pursuers take turns hitting the king and immediately retarget a defeated ally',()=>{
+  const {state,map,king,ally,groups:[squad]}=scenario(6,[[10.4,11]]);
+  king.cooldown=30;
+  ally.x=10.8;ally.y=11;ally.hp=1;ally.cooldown=30;
+  for(const u of squad) u.pursuingKing=true;
+  run(map,state,.2);
+  assert.equal(ally.side,'red');
+  run(map,state,4);
+  for(const u of squad) assert.ok(activityOf(u).attacks>0,'soldier '+u.id);
+  assert.ok(squad.some(u=>activityOf(u).target===king.id));
 });

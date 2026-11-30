@@ -1,3 +1,5 @@
+import { activityOf } from './enemy-activity.js';
+
 const plans=new WeakMap();
 const stepTime=.24;
 const sq=(x,y)=>x*x+y*y;
@@ -34,27 +36,38 @@ function navigation(map,state) {
     fields.set(goal,dist);
     return dist;
   }
+  let refreshClock=-1;
+  const refreshed=new Set();
+  function refresh(target,clock) {
+    if (refreshClock!==clock) {refreshClock=clock;refreshed.clear();}
+    const goal=cell(target.x,target.y);
+    if (!refreshed.has(goal)) {fields.delete(goal);refreshed.add(goal);}
+  }
   function waypoint(unit,target,detour=false) {
     const from=cell(unit.x,unit.y), goal=cell(target.x,target.y);
     if (from===goal) return target;
-    if (!open[goal]) return unit;
+    if (!open[goal]) return null;
     const dx=target.x-unit.x,dy=target.y-unit.y;
     const steps=Math.ceil(Math.max(Math.abs(dx),Math.abs(dy))*3);
-    let clear=!detour;
+    let clear=!detour && steps<=24;
     for(let i=1;clear && i<steps;i++){
       if(!open[cell(unit.x+dx*i/steps,unit.y+dy*i/steps)]) {clear=false;break;}
     }
     if(clear) return target;
     // Consecutive soldiers reuse route costs to the same destination cell.
     const dist=field(goal);
-    if (dist[from]<1) return unit;
+    if (dist[from]<1) return null;
     let best=from;
     for (const next of [from-1,from+1,from-width,from+width]) {
       if (dist[next]>=0 && dist[next]<dist[best]) best=next;
     }
-    return !detour && best===goal && gap(unit,target)<1.4 ? target : point(best);
+    if (best===from) return null;
+    // Align inside the current tile before stepping into a neighbor at a corner.
+    const center=point(from), next=point(best);
+    if (detour && gap(unit,center)>.18**2) return center;
+    return !detour && best===goal && gap(unit,target)<1.4 ? target : next;
   }
-  return {cell,open,waypoint,field};
+  return {cell,open,waypoint,field,refresh};
 }
 
 const sector=(map,x)=>map.sites.filter(site=>site.x<x).length;
@@ -113,7 +126,8 @@ export function markEnemyPursuit(state,king,previousX) {
   const range=3.1+state.stage*.18;
   for (const unit of state.units) {
     if (unit.king || unit.side!=='red' || unit.hp<=0 || unit.pursuingKing) continue;
-    const passed=previousX<=unit.x && unit.x<king.x;
+    const passed=previousX!==king.x && Math.min(previousX,king.x)<=unit.x &&
+      unit.x<=Math.max(previousX,king.x);
     if (passed || gap(unit,king)<=range**2) unit.pursuingKing=true;
   }
 }
@@ -183,7 +197,7 @@ function selectOrders(plan,map,state,enemies,allies,king) {
   }
 }
 
-export function moveEnemies(map,state,enemies,blue,dt,move) {
+export function moveEnemies(map,state,enemies,blue,dt,move,meleeTarget) {
   const king=state.units[0];
   let plan=plans.get(state);
   if (!plan) {
@@ -211,24 +225,44 @@ export function moveEnemies(map,state,enemies,blue,dt,move) {
   }
   for(const [index,group] of plan.groups.entries()){
     for(const [slot,u] of group.units.entries()){
-      if (u.side!=='red'||u.hp<=0||u.immune) continue;
-      // A soldier in melee reach can intercept a pursuer, without clearing its order.
-      if (u.pursuingKing && blue.some(ally=>{
-        if (ally.side!=='blue' || ally.hp<=0 || ally.immune>0 || gap(u,ally)>.9**2) return false;
-        if (!nav.open[nav.cell((u.x+ally.x)/2,(u.y+ally.y)/2)]) return false;
-        return (ally.x-u.x)*(king.x-u.x)+(ally.y-u.y)*(king.y-u.y)>0;
-      })) continue;
+      if (u.side!=='red'||u.hp<=0) continue;
+      const log=activityOf(u);
+      if (u.immune) {
+        log.reason='immunity';
+        log.still=0;
+        continue;
+      }
+      const contact=u.pursuingKing && meleeTarget(u);
+      if (contact) {
+        log.target=contact.id;
+        log.reason=u.cooldown ? 'attack-cooldown'
+          : contact.king && state.clock<(contact.guardUntil ?? 0) ? 'king-guard' : 'melee';
+        log.still=0;
+        continue;
+      }
       const target=u.pursuingKing ? king : group.target;
       const chasing=target?.hp>0 && target.side==='blue';
       let x,y;
       if(chasing){
-        const side=Math.sign(group.anchor.y-target.y)||((index%2)*2-1);
-        const angle=u.pursuingKing ? u.id*2.399 : slot*2.399+index*.7;
-        const radius=u.pursuingKing ? .55+(u.id%7)*.09 : .67;
-        x=target.x+Math.cos(angle)*radius;
-        y=target.y+Math.sin(angle)*radius*.78+side*.24;
-        if(!nav.open[nav.cell(x,y)])({x,y}=target);
+        log.target=target.id;
+        if (u.pursuingKing) {
+          const gate=map.sites.filter(site=>!state.completed.includes(site.id) &&
+            (u.x<site.x && target.x>=site.x || u.x>site.x && target.x<=site.x))
+            .sort((a,b)=>Math.abs(a.x-u.x)-Math.abs(b.x-u.x))[0];
+          x=gate ? gate.x+Math.sign(u.x-gate.x) : target.x;
+          y=gate ? gate.y : target.y;
+          log.reason=gate && sq(u.x-x,u.y-y)<.18**2 ? 'closed-gate' : 'pursuit';
+        } else {
+          const side=Math.sign(group.anchor.y-target.y)||((index%2)*2-1);
+          const angle=slot*2.399+index*.7;
+          x=target.x+Math.cos(angle)*.67;
+          y=target.y+Math.sin(angle)*.52+side*.24;
+          if(!nav.open[nav.cell(x,y)])({x,y}=target);
+          log.reason='squad';
+        }
       }else{
+        log.target=null;
+        log.reason=group.guard?'guard':'patrol';
         const anchor=group.guard
           ? {x:map.castle.x+1+(slot%2),y:map.castle.y+(slot-2)*.8}
           : {x:u.homeX??group.anchor.x,y:u.homeY??group.anchor.y};
@@ -238,28 +272,59 @@ export function moveEnemies(map,state,enemies,blue,dt,move) {
         y=anchor.y+dy*(group.guard?.34:1.4);
         if(!nav.open[nav.cell(x,y)] || (!group.guard && Math.abs(anchor.y-11)>=4 && Math.abs(y-11)<3.7)) ({x,y}=anchor);
       }
-      const point=nav.waypoint(u,{x,y});
-      let dx=point.x-u.x,dy=point.y-u.y;
-      for(const other of occupied.get(nav.cell(u.x,u.y)) ?? []){
-        if(other===u) continue;
-        const d=Math.hypot(u.x-other.x,u.y-other.y);
-        if(d<.48){
-          dx+=(d>.001?(u.x-other.x)/d:(u.id<other.id?-1:1))*.35;
-          dy+=(d>.001?(u.y-other.y)/d:0)*.35;
+      const goal={x,y};
+      const oldX=u.x,oldY=u.y;
+      const speed=u.pursuingKing?2.8+state.stage*.045:chasing?3.55+state.stage*.055:1.22;
+      const step=(dx,dy)=>{
+        const length=Math.hypot(dx,dy);
+        if(length<.001) return;
+        const scale=Math.min(1,speed*dt/length);
+        move(u,dx*scale,dy*scale);
+      };
+      const replan=u.pursuingKing && log.still+dt>=2;
+      if(replan){
+        nav.refresh(goal,state.clock);
+        log.replans++;
+        log.still=0;
+      }
+      const point=nav.waypoint(u,goal,replan);
+      if(!point){
+        log.reason='no-route';
+      }else{
+        let dx=point.x-u.x,dy=point.y-u.y;
+        let pushX=0,pushY=0;
+        for(const other of occupied.get(nav.cell(u.x,u.y)) ?? []){
+          if(other===u) continue;
+          const d=Math.hypot(u.x-other.x,u.y-other.y);
+          if(d<.48){
+            pushX+=d>.001?(u.x-other.x)/d:(u.id<other.id?-1:1);
+            pushY+=d>.001?(u.y-other.y)/d:0;
+          }
+        }
+        // Separation may steer sideways, but cannot cancel or reverse progress.
+        const forward=Math.hypot(dx,dy);
+        if(forward>.01 && !replan && log.reason!=='closed-gate'){
+          const lateral=(dx*pushY-dy*pushX)/forward;
+          const shift=Math.max(-.25,Math.min(.25,lateral*.13));
+          dx-=dy/forward*shift;
+          dy+=(point.x-u.x)/forward*shift;
+        }
+        step(dx,dy);
+        if(u.x===oldX && u.y===oldY){
+          const detour=nav.waypoint(u,goal,true);
+          if(detour) step(detour.x-u.x,detour.y-u.y);
         }
       }
-      const length=Math.hypot(dx,dy);
-      if(length>.045){
-        const speed=u.pursuingKing?2.8+state.stage*.045:chasing?3.55+state.stage*.055:1.22;
-        const scale=Math.min(1,speed*dt/length);
-        const oldX=u.x,oldY=u.y;
-        move(u,dx*scale,dy*scale);
-        if (u.x===oldX && u.y===oldY) {
-          const next=nav.waypoint(u,{x,y},true);
-          const dx=next.x-u.x,dy=next.y-u.y;
-          const scale=Math.min(1,speed*dt/(Math.hypot(dx,dy)||1));
-          move(u,dx*scale,dy*scale);
-        }
+      const traveled=Math.hypot(u.x-oldX,u.y-oldY);
+      if (!traveled && log.reason==='pursuit') log.reason='blocked-step';
+      log.distance+=traveled;
+      if(!u.pursuingKing || log.reason==='closed-gate' || u.cooldown){
+        log.still=0;
+      }else if(sq(u.x-log.x,u.y-log.y)>.075**2){
+        log.x=u.x;log.y=u.y;log.still=0;
+      }else{
+        log.still+=dt;
+        log.maxStill=Math.max(log.maxStill,log.still);
       }
     }
   }
