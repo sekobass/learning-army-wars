@@ -332,7 +332,7 @@ export function tick(map,state,input,dt,now=Date.now()) {
   if (state.event || state.result) return;
   state.clock+=dt;
   const [king]=state.units;
-  const length=Math.hypot(input.x,input.y) || 1;
+  const length=Math.max(1,Math.hypot(input.x,input.y));
   move(map,state,king,input.x*7*dt/length,input.y*7*dt/length);
   const site=map.sites[state.completed.length];
   if (site && distance(king,site)<.65) {
