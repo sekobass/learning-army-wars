@@ -212,6 +212,12 @@ export function moveEnemies(map,state,enemies,blue,dt,move) {
   for(const [index,group] of plan.groups.entries()){
     for(const [slot,u] of group.units.entries()){
       if (u.side!=='red'||u.hp<=0||u.immune) continue;
+      // A soldier in melee reach can intercept a pursuer, without clearing its order.
+      if (u.pursuingKing && blue.some(ally=>{
+        if (ally.side!=='blue' || ally.hp<=0 || ally.immune>0 || gap(u,ally)>.9**2) return false;
+        if (!nav.open[nav.cell((u.x+ally.x)/2,(u.y+ally.y)/2)]) return false;
+        return (ally.x-u.x)*(king.x-u.x)+(ally.y-u.y)*(king.y-u.y)>0;
+      })) continue;
       const target=u.pursuingKing ? king : group.target;
       const chasing=target?.hp>0 && target.side==='blue';
       let x,y;
@@ -244,7 +250,7 @@ export function moveEnemies(map,state,enemies,blue,dt,move) {
       }
       const length=Math.hypot(dx,dy);
       if(length>.045){
-        const speed=u.pursuingKing?3+state.stage*.045:chasing?3.55+state.stage*.055:1.22;
+        const speed=u.pursuingKing?2.8+state.stage*.045:chasing?3.55+state.stage*.055:1.22;
         const scale=Math.min(1,speed*dt/length);
         const oldX=u.x,oldY=u.y;
         move(u,dx*scale,dy*scale);

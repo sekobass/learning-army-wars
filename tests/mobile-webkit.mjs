@@ -85,7 +85,7 @@ try {
   const center={pointerId:999,pointerType:'touch',clientX:x+width/2,clientY:y+height/2};
   await stick.dispatchEvent('pointerdown',center);
   await stick.dispatchEvent('pointermove',{...center,clientX:center.clientX+width*.6,clientY:center.clientY-height*.6});
-  await delay(465);
+  await delay(750);
   await stick.dispatchEvent('pointerup',center);
   assert.equal(await stick.evaluate(el=>el.classList.contains('engaged')),false);
   await saveNow();

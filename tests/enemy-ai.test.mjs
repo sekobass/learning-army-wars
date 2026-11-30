@@ -133,3 +133,22 @@ test('defeat and defection clear an individual pursuit flag',()=>{
     assert.ok(roll===0?enemy.side==='blue':enemy.hp===0);
   }
 });
+
+
+test('a living allied blocker holds a pursuer in melee until the route clears',()=>{
+  const {state,map,king,ally,groups:[squad]}=scenario(6,[[12,11]]);
+  const enemy=squad[0];
+  state.units=[...state.units.slice(0,3),enemy];
+  king.x=16;ally.x=12.4;ally.y=11;
+  enemy.pursuingKing=true;
+  const before=enemy.x;
+  run(map,state,1/30);
+  assert.equal(enemy.x,before);
+  assert.ok(enemy.lastMelee>=0);
+  assert.ok(ally.lastMelee>=0);
+  assert.equal(enemy.pursuingKing,true);
+  ally.hp=0;
+  run(map,state,.25);
+  assert.ok(enemy.x>before+.25);
+  assert.equal(enemy.pursuingKing,true);
+});
