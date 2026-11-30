@@ -101,18 +101,18 @@ try {
   const correct=await evaluate(saved+'.progress.event.question.correct');
   const matching=await evaluate(`Array.from(document.querySelectorAll(".options button")).findIndex(x=>x.textContent===${JSON.stringify(correct)})+1`);
   await click('.options button:nth-child('+matching+')');
-  await check('document.querySelector(".duel")?.textContent.includes("勝利")');
+  await check('document.querySelector(".duel")?.textContent.includes("正解")');
   assert.equal(await evaluate(saved+'.answers.length'),1);
   await call('Page.reload');
   await check('document.querySelector("#hero")?.width===544');
   await click('#resume');
-  await check('document.querySelector(".duel")?.textContent.includes("勝利")');
+  await check('document.querySelector(".duel")?.textContent.includes("正解")');
   assert.equal(await evaluate(saved+'.answers.length'),1);
   await check('!document.querySelector("#lesson .actions button").disabled');
   await click('#lesson .actions button');
   const wrong=await evaluate('Array.from(document.querySelectorAll(".options button")).findIndex(x=>x.textContent!=='+saved+'.progress.event.question.correct)+1');
   await click('.options button:nth-child('+wrong+')');
-  await check('document.querySelector(".duel")?.textContent.includes("敗北")');
+  await check('document.querySelector(".duel")?.textContent.includes("不正解")');
   await check('!document.querySelector("#lesson .actions button").disabled');
   await click('#lesson .actions button');
   await click('.options button:first-child');
@@ -181,8 +181,33 @@ try {
   await check('document.querySelector("#panel h2")?.textContent==="ゲームオーバー"');
   await panelClick('ステージを再挑戦');
   assert.equal(await evaluate(saved+'.progress.result'),null);
+  await click('#menu');
+  await panelClick('タイトルへ');
+  await evaluate(`(() => {
+    const data=${saved};
+    data.progress.completed=[0,1];
+    data.progress.units[0].x=78.3;
+    data.progress.units[0].y=14;
+    localStorage.setItem("chiryaku-wars-v1",JSON.stringify(data));
+  })()`);
+  await call('Page.reload');
+  await check('document.querySelector("#hero")?.width===544');
+  await click('#resume');
+  await down('ArrowRight');
+  await check('document.querySelector("#lesson").open');
+  await up('ArrowRight');
+  const checkpointCorrect=await evaluate(saved+'.progress.event.question.correct');
+  const correctIndex=await evaluate(`Array.from(document.querySelectorAll(".options button")).findIndex(x=>x.textContent===${JSON.stringify(checkpointCorrect)})+1`);
+  await click('.options button:nth-child('+correctIndex+')');
+  await check('document.querySelector(".duel")?.textContent==="関所で交戦中" && !!document.querySelector("#checkpoint-battle")');
+  await check('document.querySelector(".duel")?.textContent.includes("勝利")');
+  assert.equal(await evaluate(saved+'.progress.event.answer.battle.phase'),'done');
+  assert.equal(await evaluate(`(() => {
+    const state=${saved}.progress;
+    return state.units.find(u=>u.id===state.event.answer.battle.red).side;
+  })()`),'blue');
   assert.deepEqual(errors,[]);
-  console.log('Chromium checks passed: subpath, keyboard, touch, pursuit, quiz, reload, restart, independent resets, clear and game-over, runtime errors');
+  console.log('Chromium checks passed: subpath, keyboard, touch, pursuit, quiz, reload, restart, independent resets, clear and game-over, checkpoint battle, runtime errors');
 } finally {
   if (ws?.readyState===WebSocket.OPEN) {
     await call('Browser.close').catch(()=>browser.kill());

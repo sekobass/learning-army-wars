@@ -1,7 +1,7 @@
-import {makeMap,startStage,tick,answer,advance,army,attackOf} from './game.js';
+import {makeMap,startStage,tick,answer,advance,army,attackOf,defenseOf,tickCheckpoint} from './game.js';
 import {facilities,rules} from './config.js';
 import {kinds} from './questions.js';
-import {drawHero,drawBattle} from './draw.js';
+import {drawHero,drawBattle,drawCheckpoint} from './draw.js';
 import {load,save,summary,csv} from './storage.js';
 
 const $=id=>document.getElementById(id);
@@ -108,7 +108,7 @@ function help() {
   panel('遊び方',
     create('p','矢印キー、WASDキー、または画面の方向ボタンで、王様を動かします。味方兵士は王様についていき、敵に近づくと自動で戦います。'),
     create('p','岩の壁には学習施設のある通り道が一つあります。王様を施設の印まで進め、3問に答えて先へ進みます。回答に時間制限はありません。'),
-    create('p','正解すると学習戦に勝利し、施設ごとの効果が発生します。敵の城で赤い王様を倒すとクリアです。王様のHPがなくなるとゲームオーバーです。'),
+    create('p','回答に応じて施設ごとの効果が発生します。関所では兵士同士が戦い、正解なら味方が勝ちます。敵の城で赤い王様を倒すとクリアです。王様のHPがなくなるとゲームオーバーです。'),
     actions(closeButton()));
 }
 function resetHistory() {
@@ -191,28 +191,38 @@ function renderLesson() {
   if (result) {
     const feedback=create('div','','feedback');
     feedback.setAttribute('role','status');
-    const duel=create('div','','duel');
-    const blue=create('span','♟','blue '+(result.correct?'winner':'loser'));
-    const red=create('span','♟','red '+(result.correct?'loser':'winner'));
-    red.style.setProperty('--toward','-8px');
-    blue.setAttribute('aria-hidden','true');red.setAttribute('aria-hidden','true');
-    duel.append(blue,create('span','⚔'),red,create('span',result.correct?'勝利！':'敗北'));
-    feedback.append(duel,create('p',result.change));
+    const battle=result.battle;
+    const fighting=battle && battle.phase!=='done';
+    const status=fighting ? '関所で交戦中' : battle ? (result.correct?'勝利！':'敗北') : (result.correct?'正解！':'不正解');
+    feedback.append(create('div',status,'duel'));
+    if (battle) {
+      const canvas=create('canvas','','checkpoint-battle');
+      canvas.id='checkpoint-battle';
+      canvas.width=320;canvas.height=96;
+      canvas.setAttribute('aria-label','関所の兵士と現在のHP');
+      feedback.append(canvas);
+      drawCheckpoint(canvas,state,battle);
+    }
+    if (!fighting) feedback.append(create('p',result.change));
     if (!result.correct) feedback.append(create('p',`正解：${question.correct}`),create('p',question.explanation));
-    const next=button(event.index===2?'進軍をつづける':'次の問題',()=>{
-      advance(state,Date.now());persist();
-      if (state.event) renderLesson();
-      else lesson.close();
-    },'gold');
-    $('lesson-content').append(feedback,actions(next));
-    next.disabled=true;
-    setTimeout(()=>{
-      next.disabled=false;
-      if (next.isConnected) next.focus({preventScroll:true});
-    },matchMedia('(prefers-reduced-motion: reduce)').matches?0:550);
+    if (!fighting) {
+      const next=button(event.index===2?'進軍をつづける':'次の問題',()=>{
+        advance(state,Date.now());persist();
+        if (state.event) renderLesson();
+        else lesson.close();
+      },'gold');
+      $('lesson-content').append(feedback,actions(next));
+    } else {
+      $('lesson-content').append(feedback);
+    }
   }
   lesson.scrollTop=0;
   if (!lesson.open) lesson.showModal();
+  if (result?.battle?.phase==='done') {
+    lesson.querySelector('.actions button').focus();
+  } else if (result?.battle) {
+    $('checkpoint-battle').scrollIntoView({block:'nearest'});
+  }
 }
 lesson.addEventListener('cancel',e=>e.preventDefault());
 pane.addEventListener('cancel',e=>{if (playing && state?.result) e.preventDefault();});
@@ -241,7 +251,7 @@ function resultPanel() {
 function hud() {
   const blue=army(state,'blue'),red=army(state,'red'), [king,enemy]=state.units;
   const percent=blue.length ? Math.round(100*blue.reduce((n,u)=>n+u.hp/u.maxHp,0)/blue.length) : 0;
-  const power=list=>Math.round(list.reduce((n,u)=>n+(attackOf(state,u)+u.defense)*u.hp/u.maxHp,0));
+  const power=list=>Math.round(list.reduce((n,u)=>n+(attackOf(state,u)+defenseOf(state,u))*u.hp/u.maxHp,0));
   const metrics=[
     ['ステージ',`${state.stage}/${rules.stages}`],['学習','LV'+state.level],
     ['味方',blue.length+'人'],['敵',red.length+'人'],
@@ -312,11 +322,19 @@ function frame(time) {
     } else {
       accumulated=0;
     }
+    if (lesson.open && !document.hidden && tickCheckpoint(state,dt)) {
+      const battle=state.event.answer.battle;
+      if (battle.phase==='done') {
+        persist();renderLesson();
+      } else {
+        drawCheckpoint($('checkpoint-battle'),state,battle);
+      }
+    }
     if(state.result && !shownResult) resultPanel();
     if(!state.event) {
       hud();drawBattle($('battle'),$('minimap'),map,state);
     }
-    if(time-saved>1500 && !state.event && !pane.open){
+    if(time-saved>1500 && (!state.event || state.event.answer?.battle) && !pane.open){
       persist();saved=time;
     }
   }
