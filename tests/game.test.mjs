@@ -358,3 +358,17 @@ test('learning stat bounds apply separately to attack and defense',()=>{
     }
   }
 });
+
+test('partial joystick deflection scales movement and diagonals stay within full speed',()=>{
+  const map=makeMap(1);
+  for(const [{x,y},expected] of [
+    [{x:.5,y:0},3.5], [{x:1,y:0},7], [{x:1,y:-1},7], [{x:.3,y:-.4},3.5]
+  ]){
+    const state=startStage(1,1);
+    const king=state.units[0];
+    const start={x:king.x,y:king.y};
+    // The road can accommodate all directions for this short sample.
+    for(let i=0;i<15;i++) tick(map,state,{x,y},1/30,0);
+    assert.ok(Math.abs(Math.hypot(king.x-start.x,king.y-start.y)-expected/2)<.001);
+  }
+});

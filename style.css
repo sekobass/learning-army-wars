@@ -42,9 +42,8 @@ h1 span{display:block;color:var(--gold)}
 .field-footer{display:flex;align-items:center;justify-content:space-between;gap:6px}
 .legend{display:flex;flex-wrap:wrap;gap:.4em 1em;color:#f6e2ab;font-size:.76rem}
 .legend span:first-child{color:#a3d4ff}.legend span:nth-child(2){color:#ffada5}
-.controls{display:none;grid-template-columns:repeat(3,48px);grid-template-rows:repeat(2,44px);gap:3px;touch-action:none}
-.controls button{padding:0;touch-action:none;user-select:none}
-.controls button:first-child{grid-column:2}.controls button:nth-child(2){grid-column:1}
+.joystick{display:none}
+.lesson-reading{display:contents}
 dialog{color:var(--ink);background:var(--panel);border:1px solid #687f63;border-radius:13px;width:min(730px,calc(100% - 22px));max-height:calc(100dvh - 20px);padding:clamp(15px,3vw,30px);box-shadow:0 20px 100px #000a}
 dialog::backdrop{background:#08130fe3}
 dialog h2{margin:0 0 1rem;color:#ffe2a4}
@@ -70,7 +69,115 @@ dialog p{line-height:1.65}
 .checkpoint-battle{width:min(100%,480px);height:auto;margin:.5rem auto;border:1px solid var(--line);border-radius:5px}
 #notice{position:fixed;z-index:10;bottom:12px;left:12px;background:#5b372d;color:white;padding:10px;border-radius:4px}
 table{width:100%;border-collapse:collapse}th,td{text-align:left;border-bottom:1px solid var(--line);padding:.5em}.records{max-height:30vh;overflow:auto;margin-top:1em}.records details{padding:.4em;border-bottom:1px solid var(--line)}
-@media (pointer:coarse),(max-width:720px){.controls{display:grid}.top{height:52px;padding-inline:10px}.play,.home{min-height:0}.play{height:calc(100dvh - 52px);padding:5px}.home{min-height:calc(100dvh - 52px)}}
+@media(max-width:720px){.top{height:52px;padding-inline:10px}.play,.home{min-height:0}.play{height:calc(100dvh - 52px);padding:5px}.home{min-height:calc(100dvh - 52px)}}
 @media(max-width:700px){.home-content{grid-template-columns:1fr;gap:26px;width:min(400px,100%);padding:1rem 0}.home-copy{text-align:center}.emblem{justify-content:center}h1 span{display:inline}.subtitle{margin-top:.8rem}.home-art::after{background:#12241fa9}.home-menu{padding:14px}.home-menu>button{height:48px}}
 @media(max-width:480px){.options{grid-template-columns:1fr}.status{font-size:.68rem;padding:5px;gap:2px 8px}.status b{font-size:.8rem}.top-actions button{padding-inline:6px;font-size:.8rem}.legend{max-width:48%}}
-@media(max-height:520px) and (orientation:landscape){.top{height:46px}.home{min-height:calc(100dvh - 46px)}.play{height:calc(100dvh - 46px)}.controls{grid-template-columns:repeat(4,48px);grid-template-rows:44px}.controls button:first-child,.controls button:nth-child(2){grid-column:auto}.home-content{padding-block:0}.home-footer{display:none}}
+@media(max-height:520px) and (orientation:landscape){.top{height:46px}.home{min-height:calc(100dvh - 46px)}.play{height:calc(100dvh - 46px)}.home-content{padding-block:0}.home-footer{display:none}}
+
+/* Handheld layout uses the visible viewport and keeps interactive UI clear of cutouts. */
+.mobile{
+  --safe-left:env(safe-area-inset-left,0px);--safe-right:env(safe-area-inset-right,0px);
+  --safe-top:env(safe-area-inset-top,0px);--safe-bottom:env(safe-area-inset-bottom,0px);
+  height:100%;overflow:hidden;overscroll-behavior:none;-webkit-text-size-adjust:100%;
+}
+.mobile body{
+  height:100vh;height:100dvh;min-height:0;overflow:hidden;overscroll-behavior:none;
+  display:grid;grid-template-rows:auto minmax(0,1fr);
+}
+.mobile .top{
+  height:auto;min-height:calc(42px + var(--safe-top));
+  padding:var(--safe-top) max(8px,var(--safe-right)) 0 max(8px,var(--safe-left));
+}
+.mobile .top-actions{gap:4px}
+.mobile .top-actions button{min-height:36px;padding:4px 9px;font-size:.84rem}
+.mobile .brand{gap:6px;font-size:.9rem}
+.mobile .crest{width:29px;font-size:1.15rem}
+.mobile .home{
+  height:100%;min-height:0;overflow:hidden;
+  padding:8px max(12px,var(--safe-right)) max(8px,var(--safe-bottom)) max(12px,var(--safe-left));
+}
+.mobile .play{
+  height:100%;min-height:0;grid-template-rows:auto minmax(0,1fr);gap:3px;
+  padding:0 var(--safe-right) var(--safe-bottom) var(--safe-left);
+}
+.mobile .field-footer{display:none}
+.mobile .status{
+  justify-content:space-around;gap:2px 7px;padding:3px 7px;
+  border-radius:0;font-size:.69rem;line-height:1.25;
+}
+.mobile .status span{white-space:nowrap}
+.mobile .status b{font-size:.79rem}
+.mobile .battlefield{
+  border:0;border-radius:0;touch-action:none;user-select:none;-webkit-user-select:none;
+}
+.mobile .map-pane{
+  top:5px;right:5px;padding:2px 4px;font-size:.62rem;pointer-events:none;
+}
+.mobile #minimap{width:clamp(100px,18vw,185px);margin-top:2px}
+.mobile .site-label{
+  left:auto;right:5px;bottom:5px;padding:3px 5px;font-size:.7rem;pointer-events:none;
+}
+.mobile .joystick{
+  --stick-size:clamp(82px,30vh,122px);
+  display:grid;place-items:center;position:absolute;z-index:1;left:10px;bottom:9px;
+  width:var(--stick-size);height:var(--stick-size);border-radius:50%;
+  border:2px solid #e5e9cf80;background:#15251c6b;box-shadow:0 2px 8px #0d181b7a;
+  touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;
+}
+@supports(height:100dvh){.mobile .joystick{--stick-size:clamp(82px,30dvh,122px)}}
+.joystick-knob{
+  width:39%;height:39%;border-radius:50%;background:#f2e5b9a8;border:2px solid #fff5d2b0;
+  box-shadow:0 2px 5px #1119;pointer-events:none;
+  transform:translate(var(--stick-x,0px),var(--stick-y,0px));
+  transition:transform .12s ease-out;
+}
+.joystick.engaged .joystick-knob{transition:none;background:#ffedb7cf}
+.mobile #lesson{
+  height:100vh;height:100dvh;overflow:auto;overscroll-behavior:contain;
+  padding:max(8px,var(--safe-top)) max(12px,var(--safe-right)) max(10px,var(--safe-bottom)) max(12px,var(--safe-left));
+}
+.mobile #lesson-content{
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px 14px;
+  width:min(1040px,100%);padding:0;align-items:start;
+}
+.mobile .lesson-reading{display:block;min-width:0}
+.mobile .lesson-heading,.mobile .feedback,.mobile #lesson-content>.actions{grid-column:1/-1;margin-top:0}
+.mobile .lesson-heading{margin-bottom:0;font-size:.9rem}
+.mobile .lesson-heading h2{font-size:1.23rem}
+.mobile .passage,.mobile .prompt{font-size:clamp(1rem,2.2vw,1.25rem);line-height:1.55;overflow-wrap:anywhere}
+.mobile .passage{padding:.5em .65em;margin:0 0 .45em}
+.mobile .prompt{margin:.2em 0}
+.mobile .options{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.mobile .options button{font-size:1rem;font-weight:650;min-width:0;min-height:44px;padding:5px 8px;overflow-wrap:anywhere}
+.mobile #panel{
+  inset-inline:var(--safe-left) var(--safe-right);
+  inset-block:var(--safe-top) var(--safe-bottom);
+  max-width:calc(100% - var(--safe-left) - var(--safe-right) - 16px);
+  max-height:calc(100dvh - var(--safe-top) - var(--safe-bottom) - 16px);
+  overscroll-behavior:contain;
+}
+.mobile #notice{left:max(12px,var(--safe-left));bottom:max(12px,var(--safe-bottom))}
+#rotate-device{
+  width:min(620px,calc(100% - 32px));text-align:center;color:var(--gold);font-weight:800;
+  font-size:clamp(1.12rem,5vw,1.6rem);padding:1.2em .6em;
+}
+#rotate-device::backdrop{background:#0b1b15}
+#rotate-message{outline:none;margin:.5em 0}
+@media(max-height:520px) and (orientation:landscape){
+  .mobile .home-content{
+    grid-template-columns:minmax(0,1fr) minmax(0,320px);width:min(960px,100%);gap:12px;
+    padding:0 4px;
+  }
+  .mobile .home-copy{text-align:left}
+  .mobile .home-copy h1{font-size:clamp(1.9rem,6.5vw,3.5rem)}
+  .mobile .emblem{display:none}
+  .mobile .home-menu{padding:8px;gap:4px}
+  .mobile .home-menu>button{height:auto;min-height:40px}
+  .mobile .small-menu{margin-top:0;gap:4px}
+  .mobile .small-menu button{min-height:38px}
+}
+@media(max-width:670px) and (orientation:landscape){
+  .mobile #lesson-content{grid-template-columns:minmax(0,1fr) minmax(0,1.06fr)}
+  .mobile .options{grid-template-columns:minmax(0,1fr)}
+}
+@media(prefers-reduced-motion:reduce){.joystick-knob{transition:none}}

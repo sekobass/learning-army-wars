@@ -39,17 +39,17 @@
     <canvas id="battle" aria-label="戦場マップ"></canvas>
     <div class="map-pane"><span>進軍マップ</span><canvas id="minimap" width="224" height="44" aria-label="ミニマップ"></canvas></div>
     <div id="site-label" class="site-label"></div>
+    <div id="joystick" class="joystick" aria-hidden="true"><span class="joystick-knob"></span></div>
   </section>
   <div class="field-footer">
     <div class="legend"><span>青：味方</span><span>赤：敵</span><span>◆ 村　✦ 泉　⚑ 訓練所　▥ 関所　♜ 敵の城</span></div>
-    <div id="controls" class="controls" aria-label="移動">
-      <button data-dir="up" aria-label="上">▲</button><button data-dir="left" aria-label="左">◀</button>
-      <button data-dir="down" aria-label="下">▼</button><button data-dir="right" aria-label="右">▶</button>
-    </div>
   </div>
 </main>
 <dialog id="panel"><div id="panel-content"></div></dialog>
 <dialog id="lesson" aria-labelledby="lesson-title"><div id="lesson-content"></div></dialog>
+<dialog id="rotate-device" aria-labelledby="rotate-message">
+  <p id="rotate-message" tabindex="-1" autofocus>端末を横向きにしてください</p>
+</dialog>
 <p id="notice" role="status" hidden></p>
 </body>
 </html>

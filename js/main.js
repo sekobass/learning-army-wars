@@ -5,11 +5,41 @@ import {drawHero,drawBattle,drawCheckpoint} from './draw.js';
 import {load,save,summary,csv} from './storage.js';
 
 const $=id=>document.getElementById(id);
-const pane=$('panel'), lesson=$('lesson');
+const pane=$('panel'), lesson=$('lesson'), rotate=$('rotate-device'), joystick=$('joystick');
 const restored=load();
 const data=restored.data;
 let state=data.progress, map, playing=false, shownResult=false, noticeTimer;
-const keys=new Set(), pointers=new Map();
+const keys=new Set();
+const stick={id:null,x:0,y:0};
+const portrait=matchMedia('(orientation: portrait)');
+const {userAgent,platform,maxTouchPoints}=navigator;
+const mobile=navigator.userAgentData?.mobile || /Android|iPhone|iPad|iPod/i.test(userAgent) ||
+  (platform==='MacIntel' && maxTouchPoints>1);
+document.documentElement.classList.toggle('mobile',mobile);
+const orientationPaused=()=>mobile && portrait.matches;
+
+function stopStick() {
+  const id=stick.id;
+  stick.id=null;stick.x=0;stick.y=0;
+  joystick.style.setProperty('--stick-x','0px');
+  joystick.style.setProperty('--stick-y','0px');
+  joystick.classList.remove('engaged');
+  if (id!==null && joystick.hasPointerCapture(id)) joystick.releasePointerCapture(id);
+}
+function stopInput() {
+  keys.clear();stopStick();
+}
+function syncOrientation() {
+  stopInput();
+  if (orientationPaused() && !rotate.open) {
+    rotate.showModal();
+    if (playing) persist();
+  } else if (!orientationPaused() && rotate.open) {
+    rotate.close();
+  }
+}
+portrait.addEventListener('change',syncOrientation);
+rotate.addEventListener('cancel',event=>event.preventDefault());
 
 function notify(message) {
   $('notice').textContent=message;
@@ -43,8 +73,7 @@ function actions(...buttons) {
 const close=()=>pane.close();
 const closeButton=()=>button('閉じる',close);
 function panel(title,...content) {
-  keys.clear();
-  pointers.clear();
+  stopInput();
   const heading=create('h2',title);
   heading.id='panel-title';
   pane.setAttribute('aria-labelledby',heading.id);
@@ -61,7 +90,7 @@ function syncMenu() {
 }
 function showTitle() {
   playing=false;
-  keys.clear(); pointers.clear();
+  stopInput();
   $('play').hidden=true;
   $('home').hidden=false;
   if (lesson.open) lesson.close();
@@ -76,7 +105,7 @@ function run(next) {
   $('home').hidden=true;
   $('play').hidden=false;
   if (pane.open) close();
-  keys.clear(); pointers.clear();
+  stopInput();
   syncMenu(); persist(); hud();
   if (state.event) renderLesson();
   if (state.result) resultPanel();
@@ -105,7 +134,7 @@ function levels() {
 }
 function help() {
   panel('遊び方',
-    create('p','矢印キー、WASDキー、または画面の方向ボタンで、王様を動かします。味方兵士は王様についていき、敵に近づくと自動で戦います。'),
+    create('p','矢印キー、WASDキー、または画面左下のジョイスティックで、王様を動かします。味方兵士は王様についていき、敵に近づくと自動で戦います。'),
     create('p','岩の壁には学習施設のある通り道が一つあります。王様を施設の印まで進め、3問に答えて先へ進みます。回答に時間制限はありません。'),
     create('p','回答に応じて施設ごとの効果が発生します。関所では兵士同士が戦い、正解なら味方が勝ちます。敵の城で赤い王様を倒すとクリアです。王様のHPがなくなるとゲームオーバーです。'),
     actions(closeButton()));
@@ -189,7 +218,9 @@ function renderLesson() {
     }
     options.append(el);
   });
-  $('lesson-content').replaceChildren(heading,create('p',question.passage,'passage'),create('p',question.prompt,'prompt'),options);
+  const reading=create('div','','lesson-reading');
+  reading.append(create('p',question.passage,'passage'),create('p',question.prompt,'prompt'));
+  $('lesson-content').replaceChildren(heading,reading,options);
   if (result) {
     const feedback=create('div','','feedback');
     feedback.setAttribute('role','status');
@@ -224,6 +255,8 @@ function renderLesson() {
     lesson.querySelector('.actions button').focus();
   } else if (result?.battle) {
     $('checkpoint-battle').scrollIntoView({block:'nearest'});
+  } else if (mobile && result) {
+    lesson.querySelector('.actions button').focus();
   }
 }
 lesson.addEventListener('cancel',e=>e.preventDefault());
@@ -283,34 +316,60 @@ $('menu').onclick=settings;
 const keymap={arrowup:'up',w:'up',arrowleft:'left',a:'left',arrowdown:'down',s:'down',arrowright:'right',d:'right'};
 window.addEventListener('keydown',e=>{
   const key=e.key.toLowerCase();
-  if(playing && !pane.open && !lesson.open && keymap[key]){
+  if(playing && !orientationPaused() && !pane.open && !lesson.open && keymap[key]){
     e.preventDefault();keys.add(key);
   }
 });
 window.addEventListener('keyup',e=>keys.delete(e.key.toLowerCase()));
-window.addEventListener('blur',()=>{keys.clear();pointers.clear();});
-$('controls').querySelectorAll('button').forEach(el=>{
-  el.addEventListener('pointerdown',e=>{
-    e.preventDefault();el.setPointerCapture(e.pointerId);pointers.set(e.pointerId,el.dataset.dir);
-  });
-  for(const type of ['pointerup','pointercancel','lostpointercapture']){
-    el.addEventListener(type,e=>pointers.delete(e.pointerId));
-  }
+window.addEventListener('blur',stopInput);
+
+function updateStick(event) {
+  const {left,top,width,height}=joystick.getBoundingClientRect();
+  const dx=event.clientX-left-width/2, dy=event.clientY-top-height/2;
+  const radius=width*.32, distance=Math.hypot(dx,dy);
+  const ratio=Math.min(1,distance/radius);
+  const magnitude=Math.max(0,(ratio-.16)/.84);
+  const x=distance ? dx/distance : 0, y=distance ? dy/distance : 0;
+  stick.x=x*magnitude;stick.y=y*magnitude;
+  joystick.style.setProperty('--stick-x',`${x*ratio*radius}px`);
+  joystick.style.setProperty('--stick-y',`${y*ratio*radius}px`);
+}
+joystick.addEventListener('pointerdown',event=>{
+  if(!mobile || !playing || orientationPaused() || pane.open || lesson.open || state.result ||
+    event.pointerType==='mouse' || stick.id!==null) return;
+  event.preventDefault();
+  stick.id=event.pointerId;
+  joystick.setPointerCapture(event.pointerId);
+  joystick.classList.add('engaged');
+  updateStick(event);
 });
+joystick.addEventListener('pointermove',event=>{
+  if(event.pointerId===stick.id) updateStick(event);
+});
+for(const type of ['pointerup','pointercancel','lostpointercapture']){
+  joystick.addEventListener(type,event=>{
+    if(event.pointerId===stick.id) stopStick();
+  });
+}
+joystick.addEventListener('contextmenu',event=>event.preventDefault());
+
 function input() {
-  const active=new Set([...keys].map(key=>keymap[key]).concat([...pointers.values()]));
-  return {x:Number(active.has('right'))-Number(active.has('left')),
-    y:Number(active.has('down'))-Number(active.has('up'))};
+  const active=new Set([...keys].map(key=>keymap[key]));
+  const x=Number(active.has('right'))-Number(active.has('left'));
+  const y=Number(active.has('down'))-Number(active.has('up'));
+  return x || y ? {x,y} : stick;
 }
 
 drawHero($('hero'));
 syncMenu();
+syncOrientation();
 let previous=performance.now(), accumulated=0, saved=previous, updatedHud=0;
 const timestep=1/30;
 function frame(time) {
   const dt=Math.min(.09,(time-previous)/1000);
   previous=time;
-  if(playing) {
+  if(orientationPaused()) accumulated=0;
+  else if(playing) {
     if(!pane.open && !state.event && !state.result && !document.hidden){
       accumulated+=dt;
       const direction=input();
@@ -319,7 +378,7 @@ function frame(time) {
         accumulated-=timestep;
       }
       if(state.event){
-        keys.clear();pointers.clear();persist();renderLesson();
+        stopInput();persist();renderLesson();
       }
     } else {
       accumulated=0;
@@ -344,7 +403,7 @@ function frame(time) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
-window.addEventListener('pagehide',()=>{if(playing)persist();});
+window.addEventListener('pagehide',()=>{stopInput();if(playing)persist();});
 document.addEventListener('visibilitychange',()=>{
-  if(document.hidden && playing){keys.clear();pointers.clear();persist();}
+  if(document.hidden && playing){stopInput();persist();}
 });

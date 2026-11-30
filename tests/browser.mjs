@@ -61,6 +61,23 @@ const click=async selector=>{
   await call('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,...point});
 };
 const saved='JSON.parse(localStorage.getItem("chiryaku-wars-v1"))';
+const touch=(type,point)=>call('Input.dispatchTouchEvent',{type,touchPoints:point?[point]:[]});
+const hiddenStick='getComputedStyle(document.querySelector("#joystick")).display==="none"';
+const activeStick='document.querySelector("#joystick").classList.contains("engaged")';
+const flushSave=()=>evaluate('window.dispatchEvent(new PageTransitionEvent("pagehide"))');
+const storedKing=()=>evaluate(saved+'.progress.units[0]');
+async function viewport(width,height,mobile,dpr=1) {
+  await call('Emulation.setDeviceMetricsOverride',{width,height,mobile,deviceScaleFactor:dpr,
+    screenOrientation:width>height?{type:'landscapePrimary',angle:90}:{type:'portraitPrimary',angle:0}});
+}
+async function loadFixture(data) {
+  const {identifier}=await call('Page.addScriptToEvaluateOnNewDocument',{
+    source:`localStorage.setItem("chiryaku-wars-v1",${JSON.stringify(data)})`
+  });
+  await call('Page.reload');
+  await check('document.querySelector("#hero")?.width===544');
+  await call('Page.removeScriptToEvaluateOnNewDocument',{identifier});
+}
 const down=key=>call('Input.dispatchKeyEvent',{type:'keyDown',key});
 const up=key=>call('Input.dispatchKeyEvent',{type:'keyUp',key});
 try {
@@ -83,11 +100,14 @@ try {
     }
   });
   for(const domain of ['Page','Runtime','Network']) await call(domain+'.enable');
-  await call('Emulation.setDeviceMetricsOverride',{width:1280,height:800,deviceScaleFactor:1,mobile:false});
+  await viewport(1280,800,false);
+  // A touchscreen PC retains the desktop layout and its keyboard.
+  await call('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:5});
   await call('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+prefix});
   await check('document.querySelector("#hero")?.width===544');
   await click('#new');
   await check('!document.querySelector("#play").hidden');
+  assert.equal(await evaluate(hiddenStick),true);
   await down('ArrowRight');await delay(1050);await up('ArrowRight');
   await check(saved+'?.progress.units[0].x>10');
   assert.ok(await evaluate(saved+'.progress.units[2].x>8'));
@@ -123,15 +143,6 @@ try {
   await click('#lesson .actions button');
   await check('!document.querySelector("#lesson").open');
   assert.deepEqual(await evaluate(saved+'.progress.completed'),[0]);
-  await call('Emulation.setDeviceMetricsOverride',{width:920,height:620,deviceScaleFactor:2,mobile:true});
-  await call('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:5});
-  await check('getComputedStyle(document.querySelector("#controls")).display==="grid"');
-  const point=await evaluate('(() => {const r=document.querySelector("[data-dir=right]").getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()');
-  const start=await evaluate(saved+'.progress.units[0].x');
-  await call('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point]});
-  await delay(1050);
-  await call('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
-  await check(saved+'.progress.units[0].x>'+String(start+5));
   await click('#menu');
   const byText=(text)=>evaluate(`Array.from(document.querySelectorAll("#panel button")).findIndex(x=>x.textContent===${JSON.stringify(text)})`);
   const panelClick=async text=>{
@@ -217,13 +228,11 @@ try {
     data.progress=startStage(10,1);
     return JSON.stringify(data);
   })()`);
-  // Install the fixture on the new document, after the outgoing page has saved.
-  const {identifier}=await call('Page.addScriptToEvaluateOnNewDocument',{
-    source:`localStorage.setItem("chiryaku-wars-v1",${JSON.stringify(largeSave)})`
-  });
-  await call('Page.reload');
-  await check('document.querySelector("#hero")?.width===544 && '+saved+'?.progress.stage===10');
-  await call('Page.removeScriptToEvaluateOnNewDocument',{identifier});
+  const androidTablet='Mozilla/5.0 (Linux; Android 14; Tablet) AppleWebKit/537.36 Chrome/130.0 Safari/537.36';
+  await call('Emulation.setUserAgentOverride',{userAgent:androidTablet,platform:'Linux armv8l'});
+  await viewport(920,620,true,2);
+  await loadFixture(largeSave);
+  assert.equal(await evaluate(saved+'?.progress.stage'),10);
   await check('!document.querySelector("#resume").disabled');
   await click('#resume');
   await check('document.querySelector("#status").textContent.includes("300人")');
@@ -245,6 +254,117 @@ try {
   await until(()=>evaluate(saved+`?.progress.units.some(u=>u.side==='red' && !u.king && u.lastMelee>0)`),10000);
   assert.equal(await evaluate(saved+'.progress.units[0].x'),5);
   console.log('Stage 10 enemy patrol initiated combat without player input');
+
+  const fixtures=await evaluate(`(async () => {
+    const {startStage,makeMap,visit}=await import('./js/game.js');
+    const {bank}=await import('./js/questions.js');
+    const data=${saved};
+    data.level=10;
+    data.progress=startStage(1,10);
+    data.progress.units=data.progress.units.filter(u=>u.king || u.side==='blue');
+    const motion=JSON.stringify(data);
+    visit(data.progress,makeMap(1).sites[0],Date.now());
+    data.progress.event.question=bank[9].reduce((longest,q)=>q.passage.length>longest.passage.length?q:longest);
+    return {motion,lesson:JSON.stringify(data)};
+  })()`);
+  const profiles=[
+    {name:'iPhone 13 mini',width:812,height:375,dpr:3,platform:'iPhone',
+      ua:'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 Version/17.5 Mobile/15E148 Safari/604.1',safe:44},
+    {name:'Android phone',width:800,height:360,dpr:2.75,platform:'Linux armv8l',
+      ua:'Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36',safe:20},
+    {name:'iPad desktop-class user agent',width:1180,height:820,dpr:2,platform:'MacIntel',
+      ua:'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/17.5 Safari/605.1',safe:0},
+    {name:'Android tablet',width:1280,height:800,dpr:2,platform:'Linux armv8l',ua:androidTablet,safe:0}
+  ];
+  for(const {name,width,height,dpr,platform,ua,safe} of profiles){
+    await call('Emulation.setUserAgentOverride',{userAgent:ua,platform});
+    await viewport(width,height,true,dpr);
+    await call('Emulation.setSafeAreaInsetsOverride',{insets:{left:safe,right:safe,bottom:10,top:0}});
+    await loadFixture(fixtures.motion);
+    await click('#resume');
+    await check(`!(${hiddenStick}) && !document.querySelector("#play").hidden`);
+    const box=await evaluate(`(() => {
+      const {x,y,width}=document.querySelector('#joystick').getBoundingClientRect();
+      return {x,y,width};
+    })()`);
+    assert.ok(box.x>=safe && box.width>=80,name);
+    assert.equal(await evaluate(`document.scrollingElement.scrollHeight===innerHeight &&
+      document.scrollingElement.scrollWidth===innerWidth &&
+      document.querySelector('.map-pane').getBoundingClientRect().right<=innerWidth-${safe}`),true,name);
+    const center={x:box.x+box.width/2,y:box.y+box.width/2};
+    await touch('touchStart',center);
+    await check(activeStick);
+    await delay(160);
+    await touch('touchEnd');
+    await check('!'+activeStick);
+    await flushSave();
+    const initial=await storedKing();
+    assert.equal(initial.x,5,name);
+    assert.equal(initial.y,11,name);
+
+    await touch('touchStart',center);
+    await touch('touchMove',{x:center.x+box.width*.82,y:center.y-box.width*.82});
+    await delay(580);
+    await touch('touchEnd');
+    await check('!'+activeStick);
+    await flushSave();
+    const end=await storedKing();
+    const dx=end.x-initial.x,dy=initial.y-end.y;
+    assert.ok(dx>1.8 && dy>1.8 && Math.abs(dx-dy)<.3,name+' diagonal movement outside the joystick');
+    assert.ok(Math.hypot(dx,dy)<5.1,name+' normalized speed');
+    await delay(220);
+    await flushSave();
+    const stopped=await storedKing();
+    assert.equal(stopped.x,end.x,name);
+    assert.equal(stopped.y,end.y,name);
+    assert.equal(await evaluate('scrollX+scrollY'),0,name);
+
+    await touch('touchStart',center);
+    await touch('touchMove',{x:center.x+box.width*.38,y:center.y});
+    await check(activeStick);
+    await touch('touchCancel');
+    await check('!'+activeStick);
+    await touch('touchStart',center);
+    await touch('touchMove',{x:center.x+box.width*.38,y:center.y});
+    await evaluate('window.dispatchEvent(new Event("blur"))');
+    await check('!'+activeStick);
+    await touch('touchEnd');
+    await touch('touchStart',center);
+    await touch('touchMove',{x:center.x+box.width*.38,y:center.y});
+    await check(activeStick);
+    await viewport(height,width,true,dpr);
+    await check('document.querySelector("#rotate-device").open && !('+activeStick+')');
+    await touch('touchEnd');
+    await flushSave();
+    const pausedClock=await evaluate(saved+'.progress.clock');
+    await delay(230);
+    await flushSave();
+    assert.equal(await evaluate(saved+'.progress.clock'),pausedClock,name+' portrait pause');
+    await viewport(width,height,true,dpr);
+    await check('!document.querySelector("#rotate-device").open');
+    await delay(180);
+    await flushSave();
+    assert.ok(await evaluate(saved+'.progress.clock')>pausedClock,name+' landscape resume');
+
+    await loadFixture(fixtures.lesson);
+    await click('#resume');
+    await check('document.querySelector("#lesson").open');
+    assert.equal(await evaluate(`document.querySelector("#lesson .passage").textContent.length>75 &&
+      [...document.querySelectorAll('.options button')].every(b=>b.getBoundingClientRect().height>=44 &&
+        b.getBoundingClientRect().right<=innerWidth-${safe}) &&
+      document.querySelector('#lesson').scrollWidth===document.querySelector('#lesson').clientWidth`),true,name+' readable lesson');
+    await viewport(height,width,true,dpr);
+    await check('document.querySelector("#rotate-device").open && document.querySelector("#lesson").open');
+    await viewport(width,height,true,dpr);
+    await check('!document.querySelector("#rotate-device").open && document.querySelector("#lesson").open');
+    for(let i=0;i<3;i++){
+      await click('.options button:first-child');
+      await click('#lesson .actions button');
+    }
+    await check('!document.querySelector("#lesson").open && !('+hiddenStick+')');
+    assert.equal(await evaluate(saved+'.progress.completed[0]'),0,name);
+    console.log(name+': orientation, pointer capture, dead zone, normalized diagonal, cancel/release, lesson and resume');
+  }
 
   assert.deepEqual(errors,[]);
   console.log('Chromium checks passed: subpath, keyboard, touch, pursuit, quiz, reload, restart, independent resets, clear and game-over, checkpoint battle, runtime errors');
