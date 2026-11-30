@@ -1,4 +1,4 @@
-import { moveEnemies } from './enemy-ai.js';
+import { moveEnemies, markEnemyPursuit } from './enemy-ai.js';
 import { rules, rankStats } from './config.js';
 import { generateQuestion, newQuestionHistory, queueReview } from './questions.js';
 
@@ -166,6 +166,7 @@ function turn(state,u,side) {
     return false;
   }
   u.side=side;
+  delete u.pursuingKing;
   if(side==='red'){u.homeX=u.x;u.homeY=u.y;}
   u.hp=Math.max(1,Math.round(u.maxHp*rules.turnHealth));
   u.immune=rules.immunity;
@@ -192,6 +193,7 @@ function combatHit(state,attacker,defender,damage,random) {
   defender.hp=Math.max(0,defender.hp-damage);
   effect(state,defender,'−'+damage,'#ffdf9a');
   if (defender.hp>0) return false;
+  delete defender.pursuingKing;
   if (!attacker.king) {
     attacker.xp++;
     promote(attacker);
@@ -332,8 +334,10 @@ export function tick(map,state,input,dt,now=Date.now()) {
   if (state.event || state.result) return;
   state.clock+=dt;
   const [king]=state.units;
+  const previousX=king.x;
   const length=Math.max(1,Math.hypot(input.x,input.y));
   move(map,state,king,input.x*7*dt/length,input.y*7*dt/length);
+  markEnemyPursuit(state,king,previousX);
   const site=map.sites[state.completed.length];
   if (site && distance(king,site)<.65) {
     visit(state,site,now);
