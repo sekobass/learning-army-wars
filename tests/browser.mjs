@@ -242,6 +242,10 @@ try {
   assert.ok(p95<55,`300-enemy tablet frame p95 ${p95.toFixed(1)} ms`);
   console.log(`300-enemy Chromium tablet emulation, 4× CPU slowdown, p95 frame interval ${p95.toFixed(1)} ms`);
   await call('Emulation.setCPUThrottlingRate',{rate:1});
+  await until(()=>evaluate(saved+`?.progress.units.some(u=>u.side==='red' && !u.king && u.lastMelee>0)`),10000);
+  assert.equal(await evaluate(saved+'.progress.units[0].x'),5);
+  console.log('Stage 10 enemy patrol initiated combat without player input');
+
   assert.deepEqual(errors,[]);
   console.log('Chromium checks passed: subpath, keyboard, touch, pursuit, quiz, reload, restart, independent resets, clear and game-over, checkpoint battle, runtime errors');
 } finally {
