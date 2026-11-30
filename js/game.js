@@ -30,10 +30,12 @@ export function makeMap(stage) {
   return {sites,terrain,castle:{x:105,y:center}};
 }
 
+const soldierHp = (base,side) => side==='red' ? base*rules.enemyHpMultiplier : base;
+
 export function makeUnit(id, side, x, y, rank=0, king=false, stage=1) {
   const stats = rankStats(rank);
   const bonus = king && side === 'red' ? stage : 0;
-  const maxHp = king ? (side === 'blue' ? 215 : 68+bonus*5) : stats.hp;
+  const maxHp = king ? (side === 'blue' ? 215 : 68+bonus*5) : soldierHp(stats.hp,side);
   return {id,side,x,y,rank,king,hp:maxHp,maxHp,attack:king ? 18+Math.ceil(bonus*.65) : stats.attack,
     defense:king ? 6+Math.floor(bonus/3) : stats.defense, xp:stats.xp, cooldown:0, immune:0};
 }
@@ -72,12 +74,24 @@ export function startStage(stage, level, carry={}) {
     unit.homeX=x;unit.homeY=y;
     units.push(unit);
   }
-  return {stage,level,units,balanceVersion:2,clock:0,completed:[],event:null,result:null,attackMultiplier:1,defenseMultiplier:1,
+  return {stage,level,units,balanceVersion:3,clock:0,completed:[],event:null,result:null,attackMultiplier:1,defenseMultiplier:1,
     questionHistory:newQuestionHistory(),carry,combatClock:0,effects:[],nextId:units.length};
 }
 
 export function migrateProgress(state) {
-  if (!state || state.balanceVersion===2) return state;
+  if (!state || state.balanceVersion>=3) return state;
+  if (state.balanceVersion!==2) migrateLegacyProgress(state);
+  for (const u of state.units) {
+    if (u.king || u.side!=='red') continue;
+    const wasFull=u.hp>=u.maxHp && u.hp>0;
+    u.maxHp=soldierHp(rankStats(u.rank).hp,u.side);
+    if (wasFull) u.hp=u.maxHp;
+  }
+  state.balanceVersion=3;
+  return state;
+}
+
+function migrateLegacyProgress(state) {
   for (const u of state.units) {
     if (u.king) {
       const fresh=makeUnit(u.id,u.side,u.x,u.y,0,true,state.stage);
@@ -99,8 +113,6 @@ export function migrateProgress(state) {
     Number(preferred.has(b.id))-Number(preferred.has(a.id)) || b.xp-a.xp || a.id-b.id
   ).slice(rules.limits.blue).map(u=>u.id));
   state.units=state.units.filter(u=>!excess.has(u.id));
-  state.balanceVersion=2;
-  return state;
 }
 
 export const army = (state,side) => state.units.filter(u => u.side === side && !u.king && u.hp>0);
@@ -152,8 +164,7 @@ function effect(state,u,label,color) {
 function promote(u) {
   while (rules.ranks[u.rank+1]?.xp <= u.xp) {
     const stats=rankStats(++u.rank);
-    u.hp+=stats.hp-u.maxHp;
-    u.maxHp=stats.hp;
+    u.maxHp=soldierHp(stats.hp,u.side);
     u.attack=stats.attack;
     u.defense=stats.defense;
   }
@@ -168,6 +179,7 @@ function turn(state,u,side) {
   u.side=side;
   delete u.pursuingKing;
   if(side==='red'){u.homeX=u.x;u.homeY=u.y;}
+  u.maxHp=soldierHp(rankStats(u.rank).hp,side);
   u.hp=Math.max(1,Math.round(u.maxHp*rules.turnHealth));
   u.immune=rules.immunity;
   u.cooldown=rules.immunity;
@@ -175,9 +187,15 @@ function turn(state,u,side) {
   return true;
 }
 
+const isAttackOnAlliedKing = (attacker,defender) => attacker.side==='red' && defender.king && defender.side==='blue';
+
 export function strike(state,attacker,defender,random=Math.random) {
   if (attacker.hp<=0 || defender.hp<=0 || attacker.immune>0 || defender.immune>0 ||
       attacker.side===defender.side || attacker.cooldown>0 || state.event || state.result) return;
+  if (isAttackOnAlliedKing(attacker,defender)) {
+    if (state.clock<(defender.guardUntil ?? 0)) return;
+    defender.guardUntil=state.clock+rules.kingHitInterval;
+  }
   attacker.lastMelee=defender.lastMelee=state.clock;
   combatHit(state,attacker,defender,damageOf(state,attacker,defender,random()),random);
 }
@@ -191,7 +209,7 @@ function combatHit(state,attacker,defender,damage,random) {
   attacker.cooldown=.68;
   effect(state,attacker,'⚔','#fff2cf');
   defender.hp=Math.max(0,defender.hp-damage);
-  effect(state,defender,'−'+damage,'#ffdf9a');
+  effect(state,defender,'−'+Number(damage.toFixed(2)),'#ffdf9a');
   if (defender.hp>0) return false;
   delete defender.pursuingKing;
   if (!attacker.king) {
@@ -367,13 +385,15 @@ export function tick(map,state,input,dt,now=Date.now()) {
       for (const u of team) {
         if (u.hp<=0 || u.cooldown || u.immune || u.side!==(index===0?'blue':'red')) continue;
         const cx=Math.floor(u.x/2), cy=Math.floor(u.y/2);
-        let closest=null, best=1.02**2;
+        let closest=null, best=Infinity;
         for (let y=cy-1;y<=cy+1;y++) for (let x=cx-1;x<=cx+1;x++) {
           for (const enemy of targets[1-index].get(x+100*y) ?? []) {
             const gap=(u.x-enemy.x)**2+(u.y-enemy.y)**2;
-            if (gap<best && enemy.hp>0 && !enemy.immune && enemy.side!==u.side &&
+            // Give infantry in melee reach priority over the allied king.
+            const priority=gap+(index===1 && !u.king && enemy.king ? 1.02**2 : 0);
+            if (gap<1.02**2 && priority<best && enemy.hp>0 && !enemy.immune && enemy.side!==u.side &&
                 passable(map,state,(u.x+enemy.x)/2,(u.y+enemy.y)/2)) {
-              best=gap; closest=enemy;
+              best=priority; closest=enemy;
             }
           }
         }
