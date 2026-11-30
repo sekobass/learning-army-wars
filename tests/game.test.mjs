@@ -1,34 +1,57 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {answer,advance,army,makeMap,makeUnit,passable,startStage,strike,tick,tickCheckpoint,visit} from '../js/game.js';
-import {rules} from '../js/config.js';
-import {generateQuestion} from '../js/questions.js';
+import {rules,rankStats} from '../js/config.js';
+import {generateQuestion,bank,categories,newQuestionHistory,queueReview} from '../js/questions.js';
 import {csv,load,save,summary} from '../js/storage.js';
 
 const randomGenerator=(seed)=>()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
 
 function finishCheckpoint(state) {
-  for(let i=0;i<300 && tickCheckpoint(state,1/30);i++) {}
+  for(let i=0;i<300 && tickCheckpoint(state,1/30,()=>0);i++) {}
   if(state.event.answer.battle) assert.equal(state.event.answer.battle.phase,'done');
 }
 
-test('every level offers four distinct choices with exactly one correct answer',()=>{
+test('bank has 1000 unique questions, 20 per category and level, and four unambiguous choices',()=>{
+  const all=bank.flat();
+  assert.equal(all.length,1000);
+  assert.equal(new Set(all.map(q=>q.id)).size,1000);
+  assert.equal(new Set(all.map(q=>q.passage+' '+q.prompt)).size,1000);
+  for(const list of bank){
+    for(const category of categories) assert.equal(list.filter(q=>q.category===category).length,20);
+    for(const q of list){
+      assert.equal(q.options.length,4,q.id);
+      assert.equal(new Set(q.options).size,4,q.id);
+      assert.equal(q.options.filter(option=>option===q.correct).length,1,q.id);
+      assert.ok(q.explanation.length>0,q.id);
+    }
+  }
+  assert.ok(bank[0].every(q=>q.passage.length<=54));
+});
+
+test('draws exhaust a level before repeating, including after reload and reviews',()=>{
   const random=randomGenerator(123);
   for(let level=1;level<=10;level++){
-    let previous=null;
-    const correctPositions=new Set(), templates=new Set();
-    for(let i=0;i<200;i++){
-      const q=generateQuestion(level,previous,null,random);
-      assert.equal(new Set(q.options).size,4);
-      assert.equal(q.options.filter(option=>option===q.correct).length,1);
-      assert.notEqual(q.template,previous?.template);
-      assert.notEqual(q.passage,previous?.passage);
+    let history=newQuestionHistory(), previous;
+    let ids=new Set(), review;
+    const correctPositions=new Set();
+    for(let i=0;i<205;i++){
+      if(i%100===0) ids=new Set();
+      if(i===25) history=JSON.parse(JSON.stringify(history));
+      const q=generateQuestion(level,history,random);
+      assert.ok(!ids.has(q.id));
+      assert.notEqual(q.category,previous?.category);
+      if(review && q.category===review.category){
+        assert.notEqual(q.scenario,review.scenario);
+        review=null;
+      }
+      if(i===4){queueReview(history,q);review=q;}
+      ids.add(q.id);
       correctPositions.add(q.options.indexOf(q.correct));
-      templates.add(q.template);
       previous=q;
     }
     assert.equal(correctPositions.size,4);
-    assert.ok(templates.size>=3);
+    assert.equal(review,null);
   }
 });
 
@@ -57,7 +80,7 @@ test('contact inflicts persistent damage, recruits defeated units and grants ran
   blue.x=red.x=8;blue.y=red.y=11;
   red.hp=1;
   blue.hp=10;blue.xp=1;
-  tick(map,state,{x:0,y:0},1/30);
+  strike(state,blue,red,()=>0);
   assert.equal(red.side,'blue');
   assert.equal(blue.rank,1);
   assert.ok(blue.hp<blue.maxHp);
@@ -98,39 +121,34 @@ test('quiz holds time and movement, locks answer, and reports victory exactly wh
       assert.deepEqual(state.units.map(({id,side})=>[id,side]),sides);
       assert.equal(army(state,'red').length,enemyCount);
       assert.equal(army(state,'blue').length,10);
-      if(type==='village') assert.equal(state.defenseMultiplier,correct?1.10:.90);
-      if(type==='spring') assert.equal(state.units[0].hp,correct?112:1);
-      if(type==='training') assert.equal(state.attackMultiplier,correct?1.05:.95);
+      if(type==='village') assert.equal(state.defenseMultiplier,correct?1.01:.95);
+      if(type==='spring') assert.equal(state.units[0].hp,correct?80+Math.round(state.units[0].maxHp*rules.springHeal):1);
+      if(type==='training') assert.equal(state.attackMultiplier,correct?1.01:.95);
       if(type==='checkpoint') {
         assert.equal(advance(state,1250),false);
         finishCheckpoint(state);
         assert.equal(army(state,correct?'red':'blue').length,correct?enemyCount-1:9);
       }
       assert.ok(advance(state,1300));
-      if(!correct){
-        answer(state,state.event.question.correct,1400);
-        finishCheckpoint(state);
-        advance(state,1400);
-        assert.equal(state.event.question.template,q.template);
-      }
+      assert.notEqual(state.event.question.category,q.category);
     }
   }
 });
 
-test('100 soldiers per army, shortage, and immunity during defection',()=>{
+test('asymmetric army limits, shortage, and immunity during defection',()=>{
   const state=startStage(10,1,{army:100});
   const map=makeMap(10);
-  assert.equal(army(state,'blue').length,rules.limit);
-  while(army(state,'red').length<100) state.units.push(makeUnit(state.nextId++,'red',103,11));
+  assert.equal(army(state,'blue').length,rules.limits.blue);
+  while(army(state,'red').length<400) state.units.push(makeUnit(state.nextId++,'red',103,11));
   visit(state,map.sites[0],0);
   assert.equal(answer(state,state.event.question.correct,1).correct,true);
-  assert.equal(army(state,'blue').length,100);
+  assert.equal(army(state,'blue').length,50);
   advance(state,1);
   state.units=state.units.filter(u=>u.king||u.side==='red');
   const q=state.event.question;
   assert.equal(answer(state,q.options.find(option=>option!==q.correct),2).correct,false);
   assert.equal(army(state,'blue').length,0);
-  assert.equal(army(state,'red').length,100);
+  assert.equal(army(state,'red').length,400);
 });
 
 test('normal combat defeats the allied king without changing allegiance',()=>{
@@ -151,7 +169,7 @@ test('full campaign can clear all 10 stages at LV1',()=>{
       const state=startStage(stage,1,carry), map=makeMap(stage);
       let lessons=0;
       for(let i=0;i<4500&&!state.result;i++){
-        const king=state.units[0], target=map.sites[state.completed.length]??map.castle;
+        const king=state.units[0], site=map.sites[state.completed.length], target=site??state.units[1];
         if(state.event){
           answer(state,state.event.question.correct,i);
           finishCheckpoint(state);
@@ -160,6 +178,10 @@ test('full campaign can clear all 10 stages at LV1',()=>{
           continue;
         }
         const dy=target.y-king.y, dx=target.x-king.x;
+        if (!site && dx>1.35 && dx<2.3 && army(state,'blue').some(u=>u.x>king.x+.65 && Math.abs(u.x-king.x)<4 && Math.abs(u.y-king.y)<4)) {
+          tick(map,state,{x:0,y:Math.abs(dy)>.22?Math.sign(dy):0},1/30,i);
+          continue;
+        }
         tick(map,state,{
           x:Math.abs(dx)>.24 && !(Math.abs(dx)<1.3 && Math.abs(dy)>.22) ? Math.sign(dx):0,
           y:Math.abs(dy)>.22 ? Math.sign(dy):0
@@ -185,6 +207,7 @@ test('progress and answered question round-trip and stats/CSV match records',()=
   visit(state,makeMap(1).sites[0],0);
   data.answers.push(answer(state,state.event.question.correct,250));
   data.progress=state;
+  data.questionHistory=state.questionHistory;
   assert.equal(save(data,storage),true);
   const loaded=load(storage).data;
   assert.deepEqual(loaded,data);
@@ -195,10 +218,10 @@ test('progress and answered question round-trip and stats/CSV match records',()=
   assert.equal(load(storage).data.answers.length,1);
 });
 
-test('200 soldiers can share a battlefield and resolve combat within the tick budget',()=>{
+test('450 soldiers can share a battlefield and resolve combat within the tick budget',()=>{
   const state=startStage(10,1,{army:100});
   const map=makeMap(10);
-  while(army(state,'red').length<100) state.units.push(makeUnit(state.nextId++,'red',20,11));
+  while(army(state,'red').length<400) state.units.push(makeUnit(state.nextId++,'red',20,11));
   const [king,enemy]=state.units;
   king.x=7;enemy.x=105;
   state.units.filter(u=>!u.king).forEach((u,i)=>{
@@ -210,7 +233,7 @@ test('200 soldiers can share a battlefield and resolve combat within the tick bu
   const average=(performance.now()-start)/120;
   assert.ok(average<1000/30,`${average.toFixed(2)} ms averaged per tick`);
   assert.ok(state.units.some(u=>!u.king && u.hp<u.maxHp));
-  assert.ok(army(state,'blue').length<=100 && army(state,'red').length<=100);
+  assert.ok(army(state,'blue').length<=50 && army(state,'red').length<=400);
 });
 
 test('checkpoint deploys existing soldiers, resolves damage on contact and preserves the world clock',()=>{
@@ -277,5 +300,61 @@ test('village defense applies to normal damage and resets on the next stage',()=
 
 test('enemy rosters increase across the campaign without exceeding the limit',()=>{
   const counts=Array.from({length:10},(_,i)=>army(startStage(i+1,1),'red').length);
-  assert.deepEqual(counts,[15,25,35,45,55,65,75,85,95,100]);
+  assert.deepEqual(counts,[30,60,90,120,150,180,210,240,270,300]);
+});
+
+test('enemy defection uses a 10% threshold, while an allied defeat always defects when space permits',()=>{
+  for(const [attackerSide,roll,result] of [['blue',.099,'blue'],['blue',.10,'defeated'],['red',.999,'red']]){
+    const state=startStage(1,1);
+    const attacker=makeUnit(1000,attackerSide,8,11);
+    const defender=makeUnit(1001,attackerSide==='blue'?'red':'blue',8,11);
+    defender.hp=1;
+    state.units.push(attacker,defender);
+    strike(state,attacker,defender,()=>roll);
+    assert.equal(defender.hp>0?defender.side:'defeated',result);
+  }
+  assert.deepEqual(rankStats(3),{hp:46,attack:13,defense:4.5,xp:9});
+});
+
+test('old saves resume the same stage and question with converted stats, and preserve history',()=>{
+  let raw;
+  const storage={setItem:(_,value)=>raw=value,getItem:()=>raw};
+  const state=startStage(3,2);
+  delete state.balanceVersion;
+  delete state.questionHistory;
+  state.defenseMultiplier=1.9;
+  state.attackMultiplier=.01;
+  state.units[2].rank=3;
+  state.units[2].hp=30;
+  state.units[2].maxHp=60;
+  const original={level:2,progress:state,answers:[{kind:'短い文章題'}],clears:[{stage:2}]};
+  raw=JSON.stringify(original);
+  const {data}=load(storage);
+  assert.equal(data.progress.stage,3);
+  assert.deepEqual(data.answers,original.answers);
+  assert.deepEqual(data.clears,original.clears);
+  assert.equal(data.progress.units[2].hp,23);
+  assert.equal(data.progress.defenseMultiplier,1.05);
+  assert.equal(data.progress.attackMultiplier,.70);
+  visit(data.progress,makeMap(3).sites[0],0);
+  const id=data.progress.event.question.id;
+  save(data,storage);
+  const resumed=load(storage).data;
+  assert.equal(resumed.progress.event.question.id,id);
+  assert.deepEqual(resumed.questionHistory.seen[2],[id]);
+});
+
+
+test('learning stat bounds apply separately to attack and defense',()=>{
+  for(const [type,key] of [['village','defenseMultiplier'],['training','attackMultiplier']]){
+    for(const correct of [true,false]){
+      const state=startStage(1,1);
+      state[key]=correct?1.049:.71;
+      const site={...makeMap(1).sites[0],type};
+      visit(state,site,0);
+      const q=state.event.question;
+      answer(state,correct?q.correct:q.options.find(x=>x!==q.correct),1);
+      assert.equal(state[key],correct?rules.maximumMultiplier:rules.minimumMultiplier);
+    }
+  }
 });
