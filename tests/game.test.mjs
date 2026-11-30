@@ -121,9 +121,9 @@ test('quiz holds time and movement, locks answer, and reports victory exactly wh
       assert.deepEqual(state.units.map(({id,side})=>[id,side]),sides);
       assert.equal(army(state,'red').length,enemyCount);
       assert.equal(army(state,'blue').length,100);
-      if(type==='village') assert.equal(state.defenseMultiplier,correct?1.01:.95);
+      if(type==='village') assert.equal(state.defenseMultiplier,correct?1.02:.97);
       if(type==='spring') assert.equal(state.units[0].hp,correct?80+Math.round(state.units[0].maxHp*rules.springHeal):1);
-      if(type==='training') assert.equal(state.attackMultiplier,correct?1.01:.95);
+      if(type==='training') assert.equal(state.attackMultiplier,correct?1.02:.97);
       if(type==='checkpoint') {
         assert.equal(advance(state,1250),false);
         finishCheckpoint(state);
@@ -354,9 +354,32 @@ test('learning stat bounds apply separately to attack and defense',()=>{
       visit(state,site,0);
       const q=state.event.question;
       answer(state,correct?q.correct:q.options.find(x=>x!==q.correct),1);
+      const {relativeChange,current}=state.event.answer.effect;
       assert.equal(state[key],correct?rules.maximumMultiplier:rules.minimumMultiplier);
+      assert.ok(Math.abs(relativeChange-(state[key]/(correct?1.049:.71)-1)*100)<1e-9);
+      assert.equal(current,state[key]*100);
     }
   }
+});
+
+test('learning reports actual HP and multiplicative effects without changing individual stats',()=>{
+  const state=startStage(1,1);
+  const king=state.units[0];
+  const blue=army(state,'blue')[0];
+  state.attackMultiplier=.97;
+  const attack=blue.attack;
+  visit(state,{...makeMap(1).sites[0],type:'training'},0);
+  answer(state,state.event.question.correct,1);
+  assert.equal(state.attackMultiplier,.97*1.02);
+  assert.equal(state.event.answer.effect.relativeChange.toFixed(1),'2.0');
+  assert.equal(state.event.answer.effect.current.toFixed(1),'98.9');
+  assert.equal(blue.attack,attack);
+  state.event=null;
+  king.hp-=2.25;
+  blue.hp-=1;
+  visit(state,{...makeMap(1).sites[0],type:'spring'},2);
+  answer(state,state.event.question.correct,3);
+  assert.equal(state.event.answer.effect.hp,3.25);
 });
 
 test('partial joystick deflection scales movement and diagonals stay within full speed',()=>{

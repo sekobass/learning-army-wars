@@ -43,7 +43,7 @@ h1 span{display:block;color:var(--gold)}
 .legend{display:flex;flex-wrap:wrap;gap:.4em 1em;color:#f6e2ab;font-size:.76rem}
 .legend span:first-child{color:#a3d4ff}.legend span:nth-child(2){color:#ffada5}
 .joystick{display:none}
-.lesson-reading{display:contents}
+.lesson-body,.lesson-reading,.lesson-footer{display:contents}
 dialog{color:var(--ink);background:var(--panel);border:1px solid #687f63;border-radius:13px;width:min(730px,calc(100% - 22px));max-height:calc(100dvh - 20px);padding:clamp(15px,3vw,30px);box-shadow:0 20px 100px #000a}
 dialog::backdrop{background:#08130fe3}
 dialog h2{margin:0 0 1rem;color:#ffe2a4}
@@ -132,23 +132,50 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;border-bottom:1p
   transition:transform .12s ease-out;
 }
 .joystick.engaged .joystick-knob{transition:none;background:#ffedb7cf}
+.feedback .positive{color:#a4eca4}
+.feedback .negative{color:#ffb0a5}
 .mobile #lesson{
-  height:100vh;height:100dvh;overflow:auto;overscroll-behavior:contain;
-  padding:max(8px,var(--safe-top)) max(12px,var(--safe-right)) max(10px,var(--safe-bottom)) max(12px,var(--safe-left));
+  height:100vh;height:100dvh;overflow:hidden;overscroll-behavior:contain;
+  padding:max(6px,var(--safe-top)) max(12px,var(--safe-right)) max(6px,var(--safe-bottom)) max(12px,var(--safe-left));
 }
 .mobile #lesson-content{
-  display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px 14px;
-  width:min(1040px,100%);padding:0;align-items:start;
+  display:grid;grid-template-rows:auto minmax(0,1fr) auto;gap:6px;
+  width:min(1040px,100%);height:100%;padding:0;
 }
-.mobile .lesson-reading{display:block;min-width:0}
-.mobile .lesson-heading,.mobile .feedback,.mobile #lesson-content>.actions{grid-column:1/-1;margin-top:0}
-.mobile .lesson-heading{margin-bottom:0;font-size:.9rem}
+.mobile .lesson-heading{margin:0;font-size:.9rem}
 .mobile .lesson-heading h2{font-size:1.23rem}
-.mobile .passage,.mobile .prompt{font-size:clamp(1rem,2.2vw,1.25rem);line-height:1.55;overflow-wrap:anywhere}
+.mobile .lesson-body{
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;min-height:0;
+}
+.mobile .lesson-reading,.mobile .options,.mobile .feedback{
+  min-width:0;min-height:0;overflow:hidden auto;overscroll-behavior:contain;touch-action:pan-y;
+  overflow-wrap:anywhere;
+}
+.mobile .lesson-reading{display:block}
+.mobile .passage,.mobile .prompt{font-size:clamp(1rem,2.2vw,1.25rem);line-height:1.55}
 .mobile .passage{padding:.5em .65em;margin:0 0 .45em}
 .mobile .prompt{margin:.2em 0}
-.mobile .options{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
-.mobile .options button{font-size:1rem;font-weight:650;min-width:0;min-height:44px;padding:5px 8px;overflow-wrap:anywhere}
+.mobile .options{grid-template-columns:minmax(0,1fr);grid-auto-rows:max-content;align-content:start;gap:6px}
+.mobile .options button{
+  font-size:1rem;font-weight:650;min-width:0;min-height:44px;padding:5px 8px;overflow-wrap:anywhere;
+}
+.mobile .lesson-footer{
+  display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;
+  max-height:45dvh;min-height:0;
+}
+.mobile .feedback{margin:0;padding:5px 8px;max-height:100%;line-height:1.4}
+.mobile .feedback p{margin:.12em 0;line-height:1.4}
+.mobile .lesson-effects{display:flex;flex-wrap:wrap;column-gap:1em}
+.mobile .duel{font-size:1.05rem}
+.mobile .lesson-footer .actions{margin:0}
+.mobile .lesson-footer .actions button{min-height:44px}
+.mobile .checkpoint-battle{width:min(100%,280px);margin:.15em auto}
+@media(max-height:255px){
+  .mobile #lesson{overflow:hidden auto;touch-action:pan-y}
+  .mobile #lesson-content{height:auto;grid-template-rows:auto auto auto}
+  .mobile .lesson-reading,.mobile .options,.mobile .feedback{overflow:visible}
+  .mobile .lesson-footer{max-height:none}
+}
 .mobile #panel{
   inset-inline:var(--safe-left) var(--safe-right);
   inset-block:var(--safe-top) var(--safe-bottom);
@@ -187,8 +214,7 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;border-bottom:1p
   .mobile .small-menu button{min-height:38px}
 }
 @media(max-width:670px) and (orientation:landscape){
-  .mobile #lesson-content{grid-template-columns:minmax(0,1fr) minmax(0,1.06fr)}
-  .mobile .options{grid-template-columns:minmax(0,1fr)}
+  .mobile .lesson-body{grid-template-columns:minmax(0,1fr) minmax(0,1.06fr)}
 }
 @media(prefers-reduced-motion:reduce){.joystick-knob{transition:none}}
 
