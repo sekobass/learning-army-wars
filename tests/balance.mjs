@@ -2,7 +2,7 @@ import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
 const checkout=process.env.COMBAT_CHECKOUT;
-const {army,attackOf,defenseOf,startStage,makeMap,answer,advance,tickCheckpoint,tick}=await import(
+const {army,attackOf,defenseOf,startStage,makeMap,answer,advance,tickCheckpoint,tick,carryForward}=await import(
   checkout ? pathToFileURL(resolve(checkout,'js/game.js')) : '../js/game.js'
 );
 const combatReport=process.argv.includes('--combat-report');
@@ -83,7 +83,7 @@ function run(stage,carry,rate,seed,mode) {
   return {initial,...stats,remainingHp:soldiers.length? soldiers.reduce((sum,u)=>sum+u.hp,0)/soldiers.length : null,
     result:state.result ?? 'timeout',blue:soldiers.length,red:red.length,kingHp:state.units[0].hp,
     attack:avg(attackOf),defense:avg(defenseOf),atkMod:state.attackMultiplier,defMod:state.defenseMultiplier,
-    carry:{army:soldiers.length,veterans:soldiers.map(u=>u.xp).sort((a,b)=>b-a)}};
+    carry:carryForward ? carryForward(state) : {army:soldiers.length,veterans:soldiers.map(u=>u.xp).sort((a,b)=>b-a)}};
 }
 
 const original=Math.random;

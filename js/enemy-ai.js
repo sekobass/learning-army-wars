@@ -197,6 +197,13 @@ function selectOrders(plan,map,state,enemies,allies,king) {
   }
 }
 
+export function releaseEnemy(state,unit) {
+  for(const group of plans.get(state)?.groups ?? []){
+    const index=group.units.indexOf(unit);
+    if(index>=0) group.units.splice(index,1);
+  }
+}
+
 export function moveEnemies(map,state,enemies,blue,dt,move,meleeTarget) {
   const king=state.units[0];
   let plan=plans.get(state);

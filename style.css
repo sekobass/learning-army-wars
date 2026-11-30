@@ -191,3 +191,7 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;border-bottom:1p
   .mobile .options{grid-template-columns:minmax(0,1fr)}
 }
 @media(prefers-reduced-motion:reduce){.joystick-knob{transition:none}}
+
+.battle-report{display:grid;grid-template-columns:minmax(7em,auto) 1fr;gap:.32rem .85rem}
+.battle-report dt{font-weight:700}
+.battle-report dd{margin:0;overflow-wrap:anywhere}
