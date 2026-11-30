@@ -366,6 +366,23 @@ try {
     console.log(name+': orientation, pointer capture, dead zone, normalized diagonal, cancel/release, lesson and resume');
   }
 
+  const contactFixture=await evaluate(`(async () => {
+    const {startStage}=await import('./js/game.js');
+    const data=${saved}, state=startStage(1,1);
+    const ally=state.units[2], enemy=state.units.find(u=>u.side==='red'&&!u.king);
+    ally.x=5.8;ally.y=11;ally.hp=1;
+    enemy.x=6.5;enemy.y=11;
+    state.units.filter(u=>u.side==='blue').forEach(u=>u.cooldown=2);
+    data.progress=state;
+    return JSON.stringify(data);
+  })()`);
+  await loadFixture(contactFixture);
+  await click('#resume');
+  assert.equal(await evaluate(saved+`.progress.units.find(u=>u.side==='red'&&!u.king).maxHp`),38.4);
+  await check(saved+`.progress.units.find(u=>u.id===2).side==='red'`);
+  assert.ok(await evaluate(saved+'.progress.units[0].hp>0'));
+  console.log('Stage 1 contact defeated a wounded allied soldier who defected while the king remained alive');
+
   assert.deepEqual(errors,[]);
   console.log('Chromium checks passed: subpath, keyboard, touch, pursuit, quiz, reload, restart, independent resets, clear and game-over, checkpoint battle, runtime errors');
 } finally {

@@ -303,8 +303,8 @@ test('enemy rosters increase across the campaign without exceeding the limit',()
   assert.deepEqual(counts,[30,60,90,120,150,180,210,240,270,300]);
 });
 
-test('enemy defection uses a 10% threshold, while an allied defeat always defects when space permits',()=>{
-  for(const [attackerSide,roll,result] of [['blue',.099,'blue'],['blue',.10,'defeated'],['red',.999,'red']]){
+test('enemy defection uses a 5% threshold, while an allied defeat always defects when space permits',()=>{
+  for(const [attackerSide,roll,result] of [['blue',.049,'blue'],['blue',.05,'defeated'],['red',.999,'red']]){
     const state=startStage(1,1);
     const attacker=makeUnit(1000,attackerSide,8,11);
     const defender=makeUnit(1001,attackerSide==='blue'?'red':'blue',8,11);
@@ -371,4 +371,81 @@ test('partial joystick deflection scales movement and diagonals stay within full
     for(let i=0;i<15;i++) tick(map,state,{x,y},1/30,0);
     assert.ok(Math.abs(Math.hypot(king.x-start.x,king.y-start.y)-expected/2)<.001);
   }
+});
+
+test('enemy soldiers have 1.2x HP and 0.85x melee damage without changing rank stats or cooldown',()=>{
+  const state=startStage(1,1);
+  const blue=makeUnit(1000,'blue',12,11), red=makeUnit(1001,'red',12,11);
+  assert.equal(red.maxHp,blue.maxHp*1.2);
+  assert.equal(red.attack,blue.attack);
+  assert.equal(red.defense,blue.defense);
+  strike(state,red,blue,()=>0);
+  assert.equal(blue.hp,27);
+  strike(state,blue,red,()=>0);
+  assert.equal(red.hp,red.maxHp-6);
+  assert.equal(red.cooldown,.68);
+  assert.equal(blue.cooldown,.68);
+});
+
+test('a promotion changes maximum HP but does not restore combat damage',()=>{
+  const state=startStage(1,1);
+  for (const side of ['blue','red']){
+    const attacker=makeUnit(1000,side,12,11);
+    const defender=makeUnit(1001,side==='blue'?'red':'blue',12,11);
+    attacker.xp=1;attacker.hp=17;defender.hp=1;
+    strike(state,attacker,defender,()=>.5);
+    assert.equal(attacker.rank,1);
+    assert.equal(attacker.maxHp,rankStats(1).hp*(side==='blue'?1:1.2));
+    assert.equal(attacker.hp,17);
+  }
+});
+
+test('enemy melee strikes allied soldiers before the king and cannot burst down the king in one round',()=>{
+  const map=makeMap(1),state=startStage(1,1);
+  const [king,enemyKing]=state.units;
+  king.x=12;king.y=11;
+  const ally=makeUnit(2,'blue',12.7,11);
+  const red=makeUnit(3,'red',12.1,11);
+  red.hp=1;
+  state.units=[king,enemyKing,ally,red];
+  tick(map,state,{x:0,y:0},1/30,0);
+  assert.equal(ally.hp,ally.maxHp);
+  assert.equal(red.lastMelee,state.clock); // The doomed enemy had been hit, but did not get an attack.
+  assert.ok(red.hp===0 || red.side==='blue');
+  const striker=makeUnit(4,'red',12.1,11);
+  ally.cooldown=king.cooldown=3;
+  state.units=[king,enemyKing,ally,striker];
+  state.combatClock=0;
+  tick(map,state,{x:0,y:0},1/30,0);
+  assert.ok(ally.hp<ally.maxHp);
+  assert.equal(king.hp,king.maxHp);
+
+  const second=makeUnit(5,'red',12,11),third=makeUnit(6,'red',12,11);
+  strike(state,second,king,()=>0);
+  const wounded=king.hp;
+  assert.ok(wounded<king.maxHp);
+  strike(state,third,king,()=>0);
+  assert.equal(king.hp,wounded);
+  state.clock+=rules.kingHitInterval;
+  strike(state,third,king,()=>0);
+  assert.ok(king.hp<wounded);
+});
+
+test('version-2 saved wounds, allies, and active pursuits survive the enemy HP migration',()=>{
+  const state=startStage(1,1);
+  state.balanceVersion=2;
+  const wounded=army(state,'red')[0], full=army(state,'red')[1];
+  wounded.maxHp=full.maxHp=32;
+  wounded.hp=19;wounded.pursuingKing=true;
+  full.hp=32;
+  const blue=army(state,'blue')[0];
+  blue.hp=11;
+  const storage={getItem:()=>JSON.stringify({progress:state})};
+  const {data}=load(storage);
+  assert.equal(data.progress.balanceVersion,3);
+  assert.equal(data.progress.units.find(u=>u.id===wounded.id).maxHp,38.4);
+  assert.equal(data.progress.units.find(u=>u.id===wounded.id).hp,19);
+  assert.equal(data.progress.units.find(u=>u.id===wounded.id).pursuingKing,true);
+  assert.equal(data.progress.units.find(u=>u.id===full.id).hp,38.4);
+  assert.equal(data.progress.units.find(u=>u.id===blue.id).hp,11);
 });

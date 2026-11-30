@@ -1,9 +1,9 @@
 export const rules = {
   stages: 10, initialArmy: 10, limits: {blue:50,red:400},
-  enemyInitial: 30, enemyGrowth: 30, enemyDefection: .10,
+  enemyInitial: 30, enemyGrowth: 30, enemyDefection: .05,
   springHeal: .05, springHurt: .10, correctBoost: .01, wrongPenalty: .05,
   minimumMultiplier: .70, maximumMultiplier: 1.05,
-  enemyHitMultiplier: .48,
+  enemyHitMultiplier: .85, enemyHpMultiplier: 1.20, kingHitInterval: .78,
   rankGrowth: .50, turnHealth: .48, immunity: 1.8,
   ranks: [
     { name: '新兵', xp: 0, hp: 32, attack: 8, defense: 2 },
