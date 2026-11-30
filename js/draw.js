@@ -82,6 +82,8 @@ export function drawHero(canvas) {
   }
 }
 
+export const formatHp=unit=>`${Math.round(unit.hp)} / ${Math.round(unit.maxHp)}`;
+
 export function drawBattle(canvas,minimap,map,state) {
   const w=Math.max(1,Math.round(canvas.clientWidth/2)), h=Math.max(1,Math.round(canvas.clientHeight/2));
   if(canvas.width!==w || canvas.height!==h){canvas.width=w;canvas.height=h;}
@@ -103,6 +105,10 @@ export function drawBattle(canvas,minimap,map,state) {
     rectangle(c,opened?'#7bc58a':info.color,X(site.x-.37),Y(site.y-.37),s*.74,s*.74);
     c.fillStyle='#29362e';c.fillText(opened?'✓':info.icon,X(site.x),Y(site.y)+4);
   }
+  const gate=map.roadGate;
+  rectangle(c,state.roadGate.recovered?'#7bc58a':state.roadGate.open?'#e0b7ff':'#e59578',X(gate.x-.46),Y(gate.y-.46),s*.92,s*.92);
+  c.fillStyle='#29362e';
+  c.fillText(state.roadGate.recovered?'✓':'▥',X(gate.x),Y(gate.y)+4);
   tower(c,X(map.castle.x),Y(map.castle.y)-s*.8,s*2.8);
   const visible=state.units.filter(u=>!u.dead && u.hp>0 && X(u.x)>=-20 && X(u.x)<=w+20 && Y(u.y)>=-20 && Y(u.y)<=h+20);
   for(const u of visible.sort((a,b)=>a.y-b.y)){
@@ -121,6 +127,8 @@ export function drawBattle(canvas,minimap,map,state) {
     rectangle(mc,'#39413b',site.x*2-1,0,3,44);
     rectangle(mc,state.completed.includes(site.id)?'#99d890':facilities[site.type].color,site.x*2-3,site.y*2-3,7,7);
   }
+  rectangle(mc,'#39413b',gate.x*2-1,0,3,44);
+  rectangle(mc,state.roadGate.recovered?'#99d890':state.roadGate.open?'#e0b7ff':'#e59578',gate.x*2-3,gate.y*2-3,7,7);
   rectangle(mc,'#ef7e6e',map.castle.x*2-3,map.castle.y*2-3,7,7);
   rectangle(mc,'#a6e0ff',king.x*2-2,king.y*2-2,5,5);
   mc.strokeStyle='#f8e0a580';mc.strokeRect(ox*2,oy*2,Math.min(223,w/s*2),Math.min(43,h/s*2));
@@ -141,10 +149,10 @@ export function drawCheckpoint(canvas,state,battle) {
     const offset=swing ? (side==='blue'?12:-12) : 0;
     if(unit.hp>0) soldier(c,unit,x+offset,56,36);
     c.fillStyle=unit.side==='blue'?'#b9dfff':'#ffc2b5';
-    c.fillText(`HP ${unit.hp} / ${unit.maxHp}`,side==='blue'?52:268,16);
+    c.fillText(`HP ${formatHp(unit)}`,side==='blue'?52:268,16);
     if(battle.hit && battle.wait>.10 && battle.hit.side!==side){
       c.fillStyle='#fff0bf';
-      c.fillText(battle.hit.damage ? '−'+battle.hit.damage : '防いだ',x,38);
+      c.fillText(battle.hit.damage ? '−'+Math.round(battle.hit.damage) : '防いだ',x,38);
     }
   }
 }

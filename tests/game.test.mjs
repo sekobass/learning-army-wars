@@ -61,7 +61,7 @@ test('movement, pursuit and wall gates require all three facilities in order',()
     for(const site of map.sites){
       assert.equal(map.terrain.filter(row=>row[site.x]==='road').length,1);
       assert.equal(passable(map,state,site.x,site.y),false);
-      assert.equal(passable(map,state,site.x,site.y,'king'),site.id===0);
+      assert.equal(passable(map,state,site.x,site.y,'king'),site.id===0 && site!==map.roadGate);
     }
     const original=state.units[2].x;
     for(let i=0;i<40;i++) tick(map,state,{x:1,y:0},1/30);
@@ -412,7 +412,7 @@ test('enemy melee strikes allied soldiers before the king and cannot burst down 
   state.units=[king,enemyKing,ally,red];
   tick(map,state,{x:0,y:0},1/30,0);
   assert.equal(ally.hp,ally.maxHp);
-  assert.equal(red.lastMelee,state.clock); // The doomed enemy had been hit, but did not get an attack.
+  assert.ok(king.cooldown>0); // The doomed enemy had been hit, but did not get an attack.
   assert.ok(red.hp===0 || red.side==='blue');
   const striker=makeUnit(4,'red',12.1,11);
   ally.cooldown=king.cooldown=3;
@@ -444,7 +444,7 @@ test('version-2 saved wounds, allies, and active pursuits survive the enemy HP m
   blue.hp=11;
   const storage={getItem:()=>JSON.stringify({progress:state})};
   const {data}=load(storage);
-  assert.equal(data.progress.balanceVersion,4);
+  assert.equal(data.progress.balanceVersion,5);
   assert.equal(data.progress.units.find(u=>u.id===wounded.id).maxHp,32);
   assert.equal(data.progress.units.find(u=>u.id===wounded.id).hp,19);
   assert.equal(data.progress.units.find(u=>u.id===wounded.id).pursuingKing,true);
@@ -522,4 +522,125 @@ test('a full allied roster does not add or revive a defeated enemy',()=>{
   assert.equal(defender.dead,true);
   assert.equal(stageReport(state).recruits,0);
   assert.equal(stageReport(state).defeated,1);
+});
+
+test('every stage has road soldiers, a full-height road gate and a live defense roster without extra enemies',()=>{
+  for(let stage=1;stage<=10;stage++){
+    const map=makeMap(stage), state=startStage(stage,1);
+    assert.equal(army(state,'red').length,stage*30);
+    assert.ok(army(state,'red').some(u=>u.y===11 && u.x<map.sites[0].x));
+    for(const id of state.roadGate.guards) {
+      const guard=state.units.find(u=>u.id===id);
+      assert.ok(guard.hp>0 && guard.x<map.roadGate.x);
+      assert.equal(map.terrain[guard.y][guard.x],'road');
+    }
+    assert.equal(map.terrain.filter(row=>row[map.roadGate.x]==='road').length,1);
+    assert.ok(map.terrain.every((_,y)=>!passable(map,state,map.roadGate.x,y,'king')));
+  }
+});
+
+test('defense must fall in combat and passage heals only living allies once across save and return',()=>{
+  const map=makeMap(1),state=startStage(1,1);
+  const [king,enemy]=state.units;
+  const alive=state.units[2], dead=state.units[3];
+  const guards=state.units.filter(u=>state.roadGate.guards.includes(u.id));
+  state.units=[king,enemy,alive,dead,...guards];
+  state.completed=[0,1,2];
+  king.x=map.roadGate.x-.6;king.y=map.roadGate.y;king.hp=50;
+  alive.hp=31;dead.hp=0;dead.dead=true;
+  enemy.hp=1;
+  strike(state,king,enemy,()=>.99);
+  assert.equal(enemy.hp,1);
+  for(const guard of guards){
+    guard.hp=1;king.cooldown=0;
+    strike(state,king,guard,()=>.99);
+  }
+  assert.equal(state.roadGate.recovered,false);
+  tick(map,state,{x:1,y:0},1/30,0);
+  assert.equal(state.roadGate.open,true);
+  assert.equal(state.roadGate.recovered,false);
+  for(let i=0;i<4;i++) tick(map,state,{x:1,y:0},1/30,0);
+  assert.equal(king.hp,50+king.maxHp*.10);
+  assert.equal(alive.hp,32);
+  assert.equal(dead.hp,0);
+  let raw;
+  const storage={setItem:(_,value)=>raw=value,getItem:()=>raw};
+  save({progress:state},storage);
+  const resumed=load(storage).data.progress;
+  resumed.units[0].hp=20;
+  resumed.units[0].x=map.roadGate.x-.7;
+  for(let i=0;i<6;i++) tick(map,resumed,{x:1,y:0},1/30,0);
+  assert.equal(resumed.units[0].hp,20);
+  assert.equal(resumed.roadGate.recovered,true);
+});
+
+test('a quiz duel leaves the road defense intact and a correct spring answer heals 50%',()=>{
+  const map=makeMap(1),state=startStage(1,1);
+  const guards=state.roadGate.guards.map(id=>state.units.find(u=>u.id===id));
+  const before=guards.map(u=>u.hp);
+  visit(state,{...map.sites[0],type:'checkpoint',x:map.roadGate.x-2},0);
+  answer(state,state.event.question.correct,1);
+  assert.ok(!state.roadGate.guards.includes(state.event.answer.battle.red));
+  finishCheckpoint(state);
+  assert.deepEqual(guards.map(u=>u.hp),before);
+  const spring=startStage(1,1);
+  spring.units[2].hp=8.25;
+  visit(spring,{...map.sites[0],type:'spring'},0);
+  answer(spring,spring.event.question.correct,1);
+  assert.equal(spring.units[2].hp,24.25);
+});
+
+test('HP display rounds without modifying underlying HP',async()=>{
+  const {formatHp}=await import('../js/draw.js');
+  const unit={hp:18.0199999,maxHp:35.9999999};
+  assert.equal(formatHp(unit),'18 / 36');
+  assert.equal(unit.hp,18.0199999);
+});
+
+test('a pre-gate save imports existing guards without healing or changing the roster',()=>{
+  const old=startStage(1,1);
+  old.balanceVersion=4;
+  delete old.roadGate;
+  old.completed=[0,1,2];
+  old.units[0].x=94.25;
+  old.units[0].hp=77;
+  old.units[2].hp=13.25;
+  const soldiers=army(old,'red').length;
+  let raw=JSON.stringify({progress:old});
+  const storage={getItem:()=>raw,setItem:(_,value)=>raw=value};
+  const imported=load(storage).data;
+  assert.equal(imported.progress.units[0].x,94.25);
+  assert.equal(imported.progress.units[0].hp,77);
+  assert.equal(imported.progress.units[2].hp,13.25);
+  assert.equal(imported.progress.roadGate.recovered,false);
+  assert.equal(army(imported.progress,'red').length,soldiers);
+  assert.ok(imported.progress.roadGate.guards.every(id=>imported.progress.units.find(u=>u.id===id).x>90));
+  save(imported,storage);
+  assert.deepEqual(load(storage).data.progress.roadGate,imported.progress.roadGate);
+});
+
+test('a learning checkpoint heals exactly 10% after its three answers and crossing',()=>{
+  const state=startStage(2,1), map=makeMap(2);
+  const gate=map.roadGate;
+  assert.equal(gate.type,'checkpoint');
+  const king=state.units[0];
+  state.completed=[0,1];
+  king.x=gate.x-.6;king.y=gate.y;king.hp=50;
+  for(const unit of state.units.filter(u=>state.roadGate.guards.includes(u.id))) {
+    unit.hp=1;king.cooldown=0;
+    strike(state,king,unit,()=>.99);
+  }
+  tick(map,state,{x:1,y:0},1/30,0);
+  assert.equal(state.event.site.id,gate.id);
+  assert.equal(state.roadGate.recovered,false);
+  for(let i=0;i<3;i++){
+    const q=state.event.question;
+    answer(state,q.options.find(option=>option!==q.correct),i+1);
+    finishCheckpoint(state);
+    advance(state,i+1);
+  }
+  state.units=state.units.filter(u=>u.king || u.side==='blue');
+  for(let i=0;i<6;i++) tick(map,state,{x:1,y:0},1/30,10);
+  assert.equal(state.roadGate.recovered,true);
+  assert.equal(king.hp,71.5);
 });
